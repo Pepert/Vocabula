@@ -1,7 +1,9 @@
+using System.Security.Claims;
 using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
@@ -10,6 +12,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Vocabula.Core.AI;
 using Vocabula.Core.Models;
+using Vocabula.Api.Authorization;
 using Vocabula.Api.Users;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Vocabula.Infrastructure.Persistence;
@@ -130,9 +133,43 @@ public sealed class AuthenticatedWebApplicationFactory : WebApplicationFactory<P
 
             _cognitoDeleter.ThrowOnDelete = () => EnsureCognitoDeleterThrows;
             services.Replace(ServiceDescriptor.Singleton<ICognitoUserDeleter>(_cognitoDeleter));
+
+            // The real CurrentAppUser upserts via relational SQL (ON CONFLICT
+            // ... RETURNING), which the InMemory provider cannot execute; the
+            // upsert itself is covered by CurrentAppUserUpsertTests on SQLite.
+            services.Replace(ServiceDescriptor.Scoped<ICurrentAppUser>(sp =>
+                new TestCurrentAppUser(
+                    sp.GetRequiredService<IHttpContextAccessor>(),
+                    sp.GetRequiredService<VocabulaDbContext>())));
         });
 
         return base.CreateHost(builder);
+    }
+
+    /// <summary>Find-or-create user resolution that works on the InMemory provider.</summary>
+    private sealed class TestCurrentAppUser(IHttpContextAccessor accessor, VocabulaDbContext db) : ICurrentAppUser
+    {
+        public async Task<Guid> GetUserIdAsync()
+        {
+            var iss = accessor.HttpContext!.User.FindFirstValue("iss")!;
+            var sub = accessor.HttpContext!.User.FindFirstValue("sub")!;
+            var existing = await db.AppUsers
+                .FirstOrDefaultAsync(u => u.IdentityProvider == iss && u.ExternalSubject == sub);
+            if (existing != null)
+            {
+                return existing.Id;
+            }
+            var user = new Vocabula.Core.Domain.AppUser
+            {
+                Id = Guid.NewGuid(),
+                IdentityProvider = iss,
+                ExternalSubject = sub,
+                CreatedAt = DateTimeOffset.UtcNow
+            };
+            db.AppUsers.Add(user);
+            await db.SaveChangesAsync();
+            return user.Id;
+        }
     }
 
     private sealed class FakeExtractor(Func<NotebookKnowledge> knowledge, Func<bool> throwIfReached) : INotebookKnowledgeExtractor

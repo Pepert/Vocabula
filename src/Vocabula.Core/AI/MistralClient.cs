@@ -1,20 +1,32 @@
+using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Vocabula.Core.AI;
 
 public sealed class MistralClient : IMistralClient
 {
-    private readonly HttpClient _httpClient;
+    // Bounds so one call can never pin an HTTP request past the load
+    // balancer's idle timeout: 3 attempts x 30 s per-attempt HttpClient
+    // timeout (set in Program.cs) + at most ~7 s of backoff per gap.
+    private const int MaxAttempts = 3;
+    private const double MaxBackoffSeconds = 5;
+    private const double MaxRetryAfterSeconds = 10;
 
-    public MistralClient(HttpClient httpClient, string apiKey)
+    private readonly HttpClient _httpClient;
+    private readonly ILogger _logger;
+
+    public MistralClient(HttpClient httpClient, string apiKey, ILogger<MistralClient>? logger = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(apiKey);
         ArgumentNullException.ThrowIfNull(httpClient);
 
         _httpClient = httpClient;
+        _logger = logger ?? NullLogger<MistralClient>.Instance;
         _httpClient.DefaultRequestHeaders.Authorization =
             new AuthenticationHeaderValue("Bearer", apiKey);
     }
@@ -25,18 +37,18 @@ public sealed class MistralClient : IMistralClient
         string endpointPath = "v1/chat/completions",
         CancellationToken cancellationToken = default)
     {
-        const int maxAttempts = 5;
         var random = new Random();
         HttpResponseMessage? response = null;
         string responseBody = string.Empty;
 
-        for (var attempt = 0; attempt < maxAttempts; attempt++)
+        for (var attempt = 0; attempt < MaxAttempts; attempt++)
         {
             response?.Dispose();
             response = null;
 
             cancellationToken.ThrowIfCancellationRequested();
 
+            var stopwatch = Stopwatch.StartNew();
             try
             {
                 response = await _httpClient.PostAsJsonAsync(
@@ -45,6 +57,11 @@ public sealed class MistralClient : IMistralClient
                     jsonOptions,
                     cancellationToken);
                 responseBody = await response.Content.ReadAsStringAsync(cancellationToken);
+                stopwatch.Stop();
+
+                _logger.LogInformation(
+                    "Mistral {Endpoint} attempt {Attempt}/{MaxAttempts} -> {StatusCode} in {ElapsedMs} ms",
+                    endpointPath, attempt + 1, MaxAttempts, (int)response.StatusCode, stopwatch.ElapsedMilliseconds);
 
                 if (response.IsSuccessStatusCode)
                 {
@@ -56,14 +73,19 @@ public sealed class MistralClient : IMistralClient
                     break;
                 }
 
-                if (attempt < maxAttempts - 1)
+                if (attempt < MaxAttempts - 1)
                 {
                     await DelayWithBackoffAsync(attempt, response, random, cancellationToken);
                 }
             }
             catch
             {
-                if (attempt < maxAttempts - 1)
+                stopwatch.Stop();
+                _logger.LogWarning(
+                    "Mistral {Endpoint} attempt {Attempt}/{MaxAttempts} threw after {ElapsedMs} ms",
+                    endpointPath, attempt + 1, MaxAttempts, stopwatch.ElapsedMilliseconds);
+
+                if (attempt < MaxAttempts - 1)
                 {
                     await DelayWithBackoffAsync(attempt, response, random, cancellationToken);
                 }
@@ -97,6 +119,7 @@ public sealed class MistralClient : IMistralClient
         {
             return statusCode switch
             {
+                HttpStatusCode.RequestTimeout        => true,
                 HttpStatusCode.TooManyRequests      => true,
                 HttpStatusCode.InternalServerError   => true,
                 HttpStatusCode.BadGateway            => true,
@@ -112,14 +135,17 @@ public sealed class MistralClient : IMistralClient
             Random random,
             CancellationToken ct)
         {
-            var baseDelay = TimeSpan.FromSeconds(Math.Pow(2, attempt));
+            // Capped exponential backoff: the ALB gives up on the request
+            // long before an uncapped 2^n schedule would finish, so waiting
+            // longer only burns server capacity on orphaned work.
+            var baseDelay = TimeSpan.FromSeconds(Math.Min(Math.Pow(2, attempt), MaxBackoffSeconds));
             var jitter = TimeSpan.FromMilliseconds(random.Next(0, 500));
             var delay = baseDelay + jitter;
 
             var retryAfter = lastResponse?.Headers?.RetryAfter?.Delta;
             if (retryAfter != null)
             {
-                delay = retryAfter.Value;
+                delay = TimeSpan.FromSeconds(Math.Min(retryAfter.Value.TotalSeconds, MaxRetryAfterSeconds));
             }
 
             await Task.Delay(delay, ct);

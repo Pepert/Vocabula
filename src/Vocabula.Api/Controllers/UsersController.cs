@@ -35,7 +35,8 @@ public sealed class UsersController : ControllerBase
     {
         var user = await GetUserAsync(cancellationToken);
 
-        return Ok(new CurrentUserResponse(_currentAppUser.UserId, user?.Language, user?.LearningLanguage));
+        var userId = await _currentAppUser.GetUserIdAsync();
+        return Ok(new CurrentUserResponse(userId, user?.Language, user?.LearningLanguage));
     }
 
     /// <summary>
@@ -71,7 +72,8 @@ public sealed class UsersController : ControllerBase
         user.Language = request.Language;
         await _dbContext.SaveChangesAsync(cancellationToken);
 
-        return Ok(new CurrentUserResponse(_currentAppUser.UserId, user.Language, user.LearningLanguage));
+        var userId = await _currentAppUser.GetUserIdAsync();
+        return Ok(new CurrentUserResponse(userId, user.Language, user.LearningLanguage));
     }
 
     /// <summary>
@@ -109,7 +111,8 @@ public sealed class UsersController : ControllerBase
         user.LearningLanguage = request.LearningLanguage;
         await _dbContext.SaveChangesAsync(cancellationToken);
 
-        return Ok(new CurrentUserResponse(_currentAppUser.UserId, user.Language, user.LearningLanguage));
+        var userId = await _currentAppUser.GetUserIdAsync();
+        return Ok(new CurrentUserResponse(userId, user.Language, user.LearningLanguage));
     }
 
     /// <summary>
@@ -155,8 +158,9 @@ public sealed class UsersController : ControllerBase
 
     private async Task<AppUser?> GetUserAsync(CancellationToken cancellationToken)
     {
+        var userId = await _currentAppUser.GetUserIdAsync();
         return await _dbContext.AppUsers
-            .FirstOrDefaultAsync(u => u.Id == _currentAppUser.UserId, cancellationToken);
+            .FirstOrDefaultAsync(u => u.Id == userId, cancellationToken);
     }
 }
 

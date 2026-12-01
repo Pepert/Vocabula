@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Moq;
 using Vocabula.Api.Authorization;
@@ -9,23 +10,31 @@ namespace Vocabula.Api.Tests;
 
 public sealed class CurrentAppUserTests : IDisposable
 {
+    private readonly SqliteConnection _connection;
     private readonly VocabulaDbContext _dbContext;
 
     public CurrentAppUserTests()
     {
+        // SQLite, not InMemory: the real CurrentAppUser upserts via relational
+        // SQL (ON CONFLICT ... RETURNING), which only a relational provider runs,
+        // and SQLite is the one that also enforces the unique index.
+        _connection = new SqliteConnection("DataSource=:memory:");
+        _connection.Open();
         var options = new DbContextOptionsBuilder<VocabulaDbContext>()
-            .UseInMemoryDatabase(Guid.NewGuid().ToString())
+            .UseSqlite(_connection)
             .Options;
         _dbContext = new VocabulaDbContext(options);
+        _dbContext.Database.EnsureCreated();
     }
 
     public void Dispose()
     {
         _dbContext.Dispose();
+        _connection.Dispose();
     }
 
     [Fact]
-    public void UserId_WithUnauthenticatedUser_ThrowsInvalidOperationException()
+    public async Task UserId_WithUnauthenticatedUser_ThrowsInvalidOperationException()
     {
         // Given
         var httpContext = new DefaultHttpContext();
@@ -37,12 +46,12 @@ public sealed class CurrentAppUserTests : IDisposable
         var currentAppUser = new CurrentAppUser(httpContextAccessorMock.Object, _dbContext);
 
         // When/Then
-        var exception = Assert.Throws<InvalidOperationException>(() => currentAppUser.UserId);
+        var exception = await Assert.ThrowsAsync<InvalidOperationException>(() => currentAppUser.GetUserIdAsync());
         Assert.Contains("not authenticated", exception.Message);
     }
 
     [Fact]
-    public void UserId_WithMissingIssClaim_ThrowsInvalidOperationException()
+    public async Task UserId_WithMissingIssClaim_ThrowsInvalidOperationException()
     {
         // Given
         var claims = new[] { new Claim("sub", "user-123") };
@@ -58,12 +67,12 @@ public sealed class CurrentAppUserTests : IDisposable
         var currentAppUser = new CurrentAppUser(httpContextAccessorMock.Object, _dbContext);
 
         // When/Then
-        var exception = Assert.Throws<InvalidOperationException>(() => currentAppUser.UserId);
+        var exception = await Assert.ThrowsAsync<InvalidOperationException>(() => currentAppUser.GetUserIdAsync());
         Assert.Contains("Missing iss or sub claim", exception.Message);
     }
 
     [Fact]
-    public void UserId_WithMissingSubClaim_ThrowsInvalidOperationException()
+    public async Task UserId_WithMissingSubClaim_ThrowsInvalidOperationException()
     {
         // Given
         var claims = new[] { new Claim("iss", "https://cognito-idp.test.amazonaws.com/test") };
@@ -79,12 +88,12 @@ public sealed class CurrentAppUserTests : IDisposable
         var currentAppUser = new CurrentAppUser(httpContextAccessorMock.Object, _dbContext);
 
         // When/Then
-        var exception = Assert.Throws<InvalidOperationException>(() => currentAppUser.UserId);
+        var exception = await Assert.ThrowsAsync<InvalidOperationException>(() => currentAppUser.GetUserIdAsync());
         Assert.Contains("Missing iss or sub claim", exception.Message);
     }
 
     [Fact]
-    public void UserId_WithValidClaimsAndExistingUser_ReturnsExistingUserId()
+    public async Task UserId_WithValidClaimsAndExistingUser_ReturnsExistingUserId()
     {
         // Given
         var identityProvider = "https://cognito-idp.test.amazonaws.com/test";
@@ -116,14 +125,14 @@ public sealed class CurrentAppUserTests : IDisposable
         var currentAppUser = new CurrentAppUser(httpContextAccessorMock.Object, _dbContext);
 
         // When
-        var userId = currentAppUser.UserId;
+        var userId = await currentAppUser.GetUserIdAsync();
 
         // Then
         Assert.Equal(existingUser.Id, userId);
     }
 
     [Fact]
-    public void UserId_WithValidClaimsAndNoExistingUser_CreatesNewUser()
+    public async Task UserId_WithValidClaimsAndNoExistingUser_CreatesNewUser()
     {
         // Given
         var identityProvider = "https://cognito-idp.test.amazonaws.com/test";
@@ -146,7 +155,7 @@ public sealed class CurrentAppUserTests : IDisposable
         var currentAppUser = new CurrentAppUser(httpContextAccessorMock.Object, _dbContext);
 
         // When
-        var userId = currentAppUser.UserId;
+        var userId = await currentAppUser.GetUserIdAsync();
 
         // Then
         Assert.NotEqual(Guid.Empty, userId);
@@ -158,7 +167,7 @@ public sealed class CurrentAppUserTests : IDisposable
     }
 
     [Fact]
-    public void UserId_WithDifferentExternalSubjects_CreatesDifferentUsers()
+    public async Task UserId_WithDifferentExternalSubjects_CreatesDifferentUsers()
     {
         // Given
         var identityProvider = "https://cognito-idp.test.amazonaws.com/test";
@@ -181,7 +190,7 @@ public sealed class CurrentAppUserTests : IDisposable
         httpContextAccessorMock1.SetupGet(x => x.HttpContext).Returns(httpContext1);
 
         var currentAppUser1 = new CurrentAppUser(httpContextAccessorMock1.Object, _dbContext);
-        var userId1 = currentAppUser1.UserId;
+        var userId1 = await currentAppUser1.GetUserIdAsync();
         
         // Second user
         var claims2 = new[] 
@@ -199,7 +208,7 @@ public sealed class CurrentAppUserTests : IDisposable
         httpContextAccessorMock2.SetupGet(x => x.HttpContext).Returns(httpContext2);
 
         var currentAppUser2 = new CurrentAppUser(httpContextAccessorMock2.Object, _dbContext);
-        var userId2 = currentAppUser2.UserId;
+        var userId2 = await currentAppUser2.GetUserIdAsync();
 
         // Then
         Assert.NotEqual(userId1, userId2);
@@ -208,7 +217,7 @@ public sealed class CurrentAppUserTests : IDisposable
     }
 
     [Fact]
-    public void UserId_TwoRequestsWithSameIdentity_ReturnsSameUserId()
+    public async Task UserId_TwoRequestsWithSameIdentity_ReturnsSameUserId()
     {
         // Given
         var identityProvider = "https://cognito-idp.test.amazonaws.com/test";
@@ -230,7 +239,7 @@ public sealed class CurrentAppUserTests : IDisposable
         httpContextAccessorMock1.SetupGet(x => x.HttpContext).Returns(httpContext1);
 
         var currentAppUser1 = new CurrentAppUser(httpContextAccessorMock1.Object, _dbContext);
-        var userId1 = currentAppUser1.UserId;
+        var userId1 = await currentAppUser1.GetUserIdAsync();
         
         // Second request with same identity
         var httpContext2 = new DefaultHttpContext();
@@ -240,7 +249,7 @@ public sealed class CurrentAppUserTests : IDisposable
         httpContextAccessorMock2.SetupGet(x => x.HttpContext).Returns(httpContext2);
 
         var currentAppUser2 = new CurrentAppUser(httpContextAccessorMock2.Object, _dbContext);
-        var userId2 = currentAppUser2.UserId;
+        var userId2 = await currentAppUser2.GetUserIdAsync();
 
         // Then
         Assert.Equal(userId1, userId2);

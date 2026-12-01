@@ -57,8 +57,6 @@ public sealed class MistralClientTests
         var handler = new RecordingHandler(
             ServiceUnavailableResponse(),
             ServiceUnavailableResponse(),
-            ServiceUnavailableResponse(),
-            ServiceUnavailableResponse(),
             ServiceUnavailableResponse());
         using var httpClient = new HttpClient(handler)
         {
@@ -72,7 +70,7 @@ public sealed class MistralClientTests
             client.SendAsync<NotebookKnowledge>(new { }, jsonOptions, cancellationToken: default));
 
         Assert.Contains("503", exception.Message);
-        Assert.Equal(5, handler.RequestBodies.Count);
+        Assert.Equal(3, handler.RequestBodies.Count);
     }
 
     [Fact]

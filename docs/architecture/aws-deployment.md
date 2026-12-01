@@ -20,9 +20,12 @@ flowchart LR
 Key decisions:
 
 - **ECS Fargate (ARM64/Graviton)** over Lambda: the knowledge extraction calls
-  the Mistral OCR API with a 2-minute timeout, EF Core holds a normal database
-  connection pool, and the app is a plain Kestrel container. Always-on at MVP
-  scale.
+  the Mistral API with a 30 s per-attempt timeout (3 attempts max, capped
+  backoff) so a single call stays well under the ALB's 60 s idle timeout,
+  EF Core holds a normal database connection pool, and the app is a plain
+  Kestrel container. Always-on at MVP scale.
+- **ALB access logs to S3** (`terraform/alb-access-logs.tf`): per-request
+  `elb_status_code`/timing evidence for gateway errors (e.g. 504s).
 - **Dedicated VPC**: the Fargate task runs in public subnets with a public IP
   (no NAT gateway, which alone costs ~$32/month). RDS runs in private subnets
   and is reachable only from the ECS task.
