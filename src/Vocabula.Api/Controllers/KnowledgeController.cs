@@ -37,6 +37,12 @@ public sealed class KnowledgeController : ControllerBase
 
     private const int MaxImagesPerUpload = 10;
 
+    // Each image is fully buffered and base64-encoded in memory for the
+    // Mistral call (~35 MB transient per 5 MB photo), so extraction runs
+    // with bounded concurrency: peak memory stays ~3 images instead of
+    // scaling with the upload count (unbounded parallelism OOMed the task).
+    private const int MaxConcurrentExtractions = 3;
+
     [HttpPost("extract")]
     [RequestSizeLimit(100_000_000)] // 10 MB per image, up to 10 images
     public async Task<ActionResult<NotebookKnowledge>> ExtractAsync(
@@ -130,16 +136,25 @@ public sealed class KnowledgeController : ControllerBase
             var expectedLanguage = LearningLanguages.EnglishNameOf(user.LearningLanguage);
             var definitionLanguage = LearningLanguages.EnglishNameOf(user.Language) ?? "English";
             var extractAll = Stopwatch.StartNew();
+            using var concurrency = new SemaphoreSlim(MaxConcurrentExtractions);
             var extractions = await Task.WhenAll(request.Images.Select(async (image, index) =>
             {
-                var perImage = Stopwatch.StartNew();
-                await using var stream = image.OpenReadStream();
-                var result = await _extractor.ExtractAsync(stream, image.ContentType, expectedLanguage, definitionLanguage, cancellationToken);
-                perImage.Stop();
-                _logger.LogInformation(
-                    "Extract image {Index}/{Count} took {ElapsedMs} ms",
-                    index + 1, request.Images.Count, perImage.ElapsedMilliseconds);
-                return result;
+                await concurrency.WaitAsync(cancellationToken);
+                try
+                {
+                    var perImage = Stopwatch.StartNew();
+                    await using var stream = image.OpenReadStream();
+                    var result = await _extractor.ExtractAsync(stream, image.ContentType, expectedLanguage, definitionLanguage, cancellationToken);
+                    perImage.Stop();
+                    _logger.LogInformation(
+                        "Extract image {Index}/{Count} took {ElapsedMs} ms",
+                        index + 1, request.Images.Count, perImage.ElapsedMilliseconds);
+                    return result;
+                }
+                finally
+                {
+                    concurrency.Release();
+                }
             }));
             extractAll.Stop();
             _logger.LogInformation(

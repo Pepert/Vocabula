@@ -9,7 +9,7 @@ and follows the architecture chosen for the MVP.
 ```mermaid
 flowchart LR
     U[Browser / future frontend] --> ALB[Application Load Balancer\nHTTP :80]
-    ALB -->|HTTP :8080| T[ECS Fargate task\nvocabula-api, ARM64\n0.25 vCPU / 512 MB]
+    ALB -->|HTTP :8080| T[ECS Fargate task\nvocabula-api, ARM64\n0.25 vCPU / 2 GB]
     T -->|PostgreSQL :5432\nprivate subnets| RDS[(RDS PostgreSQL 17\ndb.t4g.micro)]
     T -->|HTTPS|M[Mistral API]
     T -->|HTTPS JWKS| C[Cognito user pool\neu-west-3]
@@ -41,7 +41,7 @@ Key decisions:
 - **HTTP only** for now; a 443 listener with an ACM certificate is added once
   the frontend needs HTTPS (it needs a domain name first).
 
-Approximate monthly cost: **~$45** (ALB $16, Fargate 0.25 vCPU/512 MB $14,
+Approximate monthly cost: **~$49** (ALB $16, Fargate 0.25 vCPU/2 GB ~$18,
 RDS db.t4g.micro $13, Secrets Manager $0.40/secret, data transfer).
 
 ## Prerequisites
