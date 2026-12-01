@@ -83,6 +83,15 @@ public sealed class AuthenticatedWebApplicationFactory : WebApplicationFactory<P
     public IReadOnlyList<string> DeletedSubjects => _cognitoDeleter.DeletedSubjects;
 
     private readonly FakeCognitoUserDeleter _cognitoDeleter = new();
+    private readonly FakeExtractor _extractor;
+
+    public AuthenticatedWebApplicationFactory()
+    {
+        _extractor = new FakeExtractor(() => ExtractorKnowledge, () => EnsureExtractorThrows);
+    }
+
+    /// <summary>Peak number of concurrent ExtractAsync calls observed.</summary>
+    public int MaxConcurrentExtractionsObserved => _extractor.MaxConcurrent;
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
@@ -126,8 +135,7 @@ public sealed class AuthenticatedWebApplicationFactory : WebApplicationFactory<P
                 .AddScheme<TestAuthHandlerOptions, TestAuthHandler>(TestAuthHandler.SchemeName, _ => { });
 
             // Fake AI services.
-            services.Replace(ServiceDescriptor.Singleton<INotebookKnowledgeExtractor>(
-                new FakeExtractor(() => ExtractorKnowledge, () => EnsureExtractorThrows)));
+            services.Replace(ServiceDescriptor.Singleton<INotebookKnowledgeExtractor>(_extractor));
             services.Replace(ServiceDescriptor.Singleton<IStoryGenerator>(
                 new FakeStoryGenerator(() => StoryResult)));
 
@@ -174,7 +182,10 @@ public sealed class AuthenticatedWebApplicationFactory : WebApplicationFactory<P
 
     private sealed class FakeExtractor(Func<NotebookKnowledge> knowledge, Func<bool> throwIfReached) : INotebookKnowledgeExtractor
     {
-        public Task<NotebookKnowledge> ExtractAsync(
+        private int _current;
+        public int MaxConcurrent { get; private set; }
+
+        public async Task<NotebookKnowledge> ExtractAsync(
             Stream image,
             string mediaType,
             string? expectedLanguageName = null,
@@ -186,8 +197,20 @@ public sealed class AuthenticatedWebApplicationFactory : WebApplicationFactory<P
                 throw new InvalidOperationException("The extractor was reached, but the test required it not to be.");
             }
 
-            image.ReadByte(); // consume something like the real client would
-            return Task.FromResult(knowledge());
+            // Track overlap and hold the call briefly so parallel extractions
+            // actually overlap (used by the concurrency-cap regression test).
+            var now = Interlocked.Increment(ref _current);
+            MaxConcurrent = Math.Max(MaxConcurrent, now);
+            try
+            {
+                await Task.Delay(100, cancellationToken);
+                image.ReadByte(); // consume something like the real client would
+                return knowledge();
+            }
+            finally
+            {
+                Interlocked.Decrement(ref _current);
+            }
         }
     }
 
