@@ -1,7 +1,9 @@
+using System.Security.Claims;
 using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
@@ -10,6 +12,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Vocabula.Core.AI;
 using Vocabula.Core.Models;
+using Vocabula.Api.Authorization;
 using Vocabula.Api.Users;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Vocabula.Infrastructure.Persistence;
@@ -80,6 +83,15 @@ public sealed class AuthenticatedWebApplicationFactory : WebApplicationFactory<P
     public IReadOnlyList<string> DeletedSubjects => _cognitoDeleter.DeletedSubjects;
 
     private readonly FakeCognitoUserDeleter _cognitoDeleter = new();
+    private readonly FakeExtractor _extractor;
+
+    public AuthenticatedWebApplicationFactory()
+    {
+        _extractor = new FakeExtractor(() => ExtractorKnowledge, () => EnsureExtractorThrows);
+    }
+
+    /// <summary>Peak number of concurrent ExtractAsync calls observed.</summary>
+    public int MaxConcurrentExtractionsObserved => _extractor.MaxConcurrent;
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
@@ -123,21 +135,57 @@ public sealed class AuthenticatedWebApplicationFactory : WebApplicationFactory<P
                 .AddScheme<TestAuthHandlerOptions, TestAuthHandler>(TestAuthHandler.SchemeName, _ => { });
 
             // Fake AI services.
-            services.Replace(ServiceDescriptor.Singleton<INotebookKnowledgeExtractor>(
-                new FakeExtractor(() => ExtractorKnowledge, () => EnsureExtractorThrows)));
+            services.Replace(ServiceDescriptor.Singleton<INotebookKnowledgeExtractor>(_extractor));
             services.Replace(ServiceDescriptor.Singleton<IStoryGenerator>(
                 new FakeStoryGenerator(() => StoryResult)));
 
             _cognitoDeleter.ThrowOnDelete = () => EnsureCognitoDeleterThrows;
             services.Replace(ServiceDescriptor.Singleton<ICognitoUserDeleter>(_cognitoDeleter));
+
+            // The real CurrentAppUser upserts via relational SQL (ON CONFLICT
+            // ... RETURNING), which the InMemory provider cannot execute; the
+            // upsert itself is covered by CurrentAppUserUpsertTests on SQLite.
+            services.Replace(ServiceDescriptor.Scoped<ICurrentAppUser>(sp =>
+                new TestCurrentAppUser(
+                    sp.GetRequiredService<IHttpContextAccessor>(),
+                    sp.GetRequiredService<VocabulaDbContext>())));
         });
 
         return base.CreateHost(builder);
     }
 
+    /// <summary>Find-or-create user resolution that works on the InMemory provider.</summary>
+    private sealed class TestCurrentAppUser(IHttpContextAccessor accessor, VocabulaDbContext db) : ICurrentAppUser
+    {
+        public async Task<Guid> GetUserIdAsync()
+        {
+            var iss = accessor.HttpContext!.User.FindFirstValue("iss")!;
+            var sub = accessor.HttpContext!.User.FindFirstValue("sub")!;
+            var existing = await db.AppUsers
+                .FirstOrDefaultAsync(u => u.IdentityProvider == iss && u.ExternalSubject == sub);
+            if (existing != null)
+            {
+                return existing.Id;
+            }
+            var user = new Vocabula.Core.Domain.AppUser
+            {
+                Id = Guid.NewGuid(),
+                IdentityProvider = iss,
+                ExternalSubject = sub,
+                CreatedAt = DateTimeOffset.UtcNow
+            };
+            db.AppUsers.Add(user);
+            await db.SaveChangesAsync();
+            return user.Id;
+        }
+    }
+
     private sealed class FakeExtractor(Func<NotebookKnowledge> knowledge, Func<bool> throwIfReached) : INotebookKnowledgeExtractor
     {
-        public Task<NotebookKnowledge> ExtractAsync(
+        private int _current;
+        public int MaxConcurrent { get; private set; }
+
+        public async Task<NotebookKnowledge> ExtractAsync(
             Stream image,
             string mediaType,
             string? expectedLanguageName = null,
@@ -149,8 +197,20 @@ public sealed class AuthenticatedWebApplicationFactory : WebApplicationFactory<P
                 throw new InvalidOperationException("The extractor was reached, but the test required it not to be.");
             }
 
-            image.ReadByte(); // consume something like the real client would
-            return Task.FromResult(knowledge());
+            // Track overlap and hold the call briefly so parallel extractions
+            // actually overlap (used by the concurrency-cap regression test).
+            var now = Interlocked.Increment(ref _current);
+            MaxConcurrent = Math.Max(MaxConcurrent, now);
+            try
+            {
+                await Task.Delay(100, cancellationToken);
+                image.ReadByte(); // consume something like the real client would
+                return knowledge();
+            }
+            finally
+            {
+                Interlocked.Decrement(ref _current);
+            }
         }
     }
 

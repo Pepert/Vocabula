@@ -5,6 +5,12 @@ resource "aws_lb" "vocabula" {
   security_groups    = [aws_security_group.alb.id]
   subnets            = aws_subnet.public[*].id
 
+  access_logs {
+    enabled = true
+    bucket  = aws_s3_bucket.alb_access_logs.id
+    prefix  = "alb"
+  }
+
   tags = {
     name = "vocabula"
   }

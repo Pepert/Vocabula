@@ -1,7 +1,9 @@
+using System.Diagnostics;
 using System.Net;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 using Vocabula.Api.Authorization;
 using Vocabula.Core.AI;
 using Vocabula.Core.Languages;
@@ -19,18 +21,27 @@ public sealed class KnowledgeController : ControllerBase
     private readonly INotebookKnowledgeExtractor _extractor;
     private readonly VocabulaDbContext _dbContext;
     private readonly ICurrentAppUser _currentAppUser;
+    private readonly ILogger<KnowledgeController> _logger;
 
     public KnowledgeController(
         INotebookKnowledgeExtractor extractor,
         VocabulaDbContext dbContext,
-        ICurrentAppUser currentAppUser)
+        ICurrentAppUser currentAppUser,
+        ILogger<KnowledgeController> logger)
     {
         _extractor = extractor;
         _dbContext = dbContext;
         _currentAppUser = currentAppUser;
+        _logger = logger;
     }
 
     private const int MaxImagesPerUpload = 10;
+
+    // Each image is fully buffered and base64-encoded in memory for the
+    // Mistral call (~35 MB transient per 5 MB photo), so extraction runs
+    // with bounded concurrency: peak memory stays ~3 images instead of
+    // scaling with the upload count (unbounded parallelism OOMed the task).
+    private const int MaxConcurrentExtractions = 3;
 
     [HttpPost("extract")]
     [RequestSizeLimit(100_000_000)] // 10 MB per image, up to 10 images
@@ -70,7 +81,7 @@ public sealed class KnowledgeController : ControllerBase
 
         try
         {
-            var userId = _currentAppUser.UserId;
+            var userId = await _currentAppUser.GetUserIdAsync();
 
             // The account's chosen learning language drives the profile.
             var user = await _dbContext.AppUsers
@@ -124,11 +135,31 @@ public sealed class KnowledgeController : ControllerBase
             // translations follow the account's UI language.
             var expectedLanguage = LearningLanguages.EnglishNameOf(user.LearningLanguage);
             var definitionLanguage = LearningLanguages.EnglishNameOf(user.Language) ?? "English";
-            var extractions = await Task.WhenAll(request.Images.Select(async image =>
+            var extractAll = Stopwatch.StartNew();
+            using var concurrency = new SemaphoreSlim(MaxConcurrentExtractions);
+            var extractions = await Task.WhenAll(request.Images.Select(async (image, index) =>
             {
-                await using var stream = image.OpenReadStream();
-                return await _extractor.ExtractAsync(stream, image.ContentType, expectedLanguage, definitionLanguage, cancellationToken);
+                await concurrency.WaitAsync(cancellationToken);
+                try
+                {
+                    var perImage = Stopwatch.StartNew();
+                    await using var stream = image.OpenReadStream();
+                    var result = await _extractor.ExtractAsync(stream, image.ContentType, expectedLanguage, definitionLanguage, cancellationToken);
+                    perImage.Stop();
+                    _logger.LogInformation(
+                        "Extract image {Index}/{Count} took {ElapsedMs} ms",
+                        index + 1, request.Images.Count, perImage.ElapsedMilliseconds);
+                    return result;
+                }
+                finally
+                {
+                    concurrency.Release();
+                }
             }));
+            extractAll.Stop();
+            _logger.LogInformation(
+                "Extract of {Count} images took {ElapsedMs} ms total",
+                request.Images.Count, extractAll.ElapsedMilliseconds);
             var knowledge = NotebookKnowledgeMerger.Merge(extractions);
 
             // One learning source per uploaded page.

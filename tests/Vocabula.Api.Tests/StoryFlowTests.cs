@@ -49,6 +49,27 @@ public sealed class StoryFlowTests
     }
 
     [Fact]
+    public async Task Extract_TenImages_NeverExceedsConcurrencyCap()
+    {
+        using var factory = new AuthenticatedWebApplicationFactory();
+        using var client = factory.CreateClient();
+        factory.SeedUser(learningLanguage: "sv");
+
+        // The fake extractor holds each call open 100 ms, so without a cap
+        // all 10 images would be in flight at once.
+        using var form = AuthenticatedWebApplicationFactory.NotebookForm(imageCount: 10);
+        using var response = await client.PostAsync("/api/knowledge/extract", form);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.True(
+            factory.MaxConcurrentExtractionsObserved <= 3,
+            $"expected at most 3 concurrent extractions, saw {factory.MaxConcurrentExtractionsObserved}");
+        Assert.True(
+            factory.MaxConcurrentExtractionsObserved >= 2,
+            "expected extractions to overlap up to the cap, saw no overlap");
+    }
+
+    [Fact]
     public async Task Generate_FourthChapterOnSameDay_Returns429WithRetryAfter()
     {
         using var factory = new AuthenticatedWebApplicationFactory();

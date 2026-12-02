@@ -45,8 +45,11 @@ builder.Services.AddSingleton<IMistralClient>(_ =>
     }
 
     return new MistralClient(
-        new HttpClient { BaseAddress = new Uri("https://api.mistral.ai/"), Timeout = TimeSpan.FromMinutes(2) },
-        apiKey);
+        // Per-attempt timeout (each retry is a separate request): keeps a
+        // single Mistral call well under the ALB's 60 s idle timeout.
+        new HttpClient { BaseAddress = new Uri("https://api.mistral.ai/"), Timeout = TimeSpan.FromSeconds(30) },
+        apiKey,
+        _.GetRequiredService<ILogger<MistralClient>>());
 });
 
 builder.Services.AddSingleton<INotebookKnowledgeExtractor>(_ =>

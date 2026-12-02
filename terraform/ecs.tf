@@ -104,7 +104,11 @@ resource "aws_ecs_task_definition" "vocabula_api" {
   requires_compatibilities = ["FARGATE"]
   network_mode             = "awsvpc"
   cpu                      = 256
-  memory                   = 512
+  # 2 GB: the extract endpoint base64-encodes every uploaded image into an
+  # in-memory JSON body; 10 images in parallel needs several hundred MB of
+  # transient allocations and OOMed the 512 MB task (GC heap hard limit is
+  # 75% of the container limit, so the crash fires even earlier).
+  memory                   = 2048
   runtime_platform {
     cpu_architecture = "ARM64"
   }

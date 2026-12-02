@@ -1,7 +1,9 @@
+using System.Diagnostics;
 using System.Net;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 using Vocabula.Api.Authorization;
 using Vocabula.Core.AI;
 using Vocabula.Core.Languages;
@@ -19,15 +21,18 @@ public sealed class StoriesController : ControllerBase
     private readonly IStoryGenerator _generator;
     private readonly VocabulaDbContext _dbContext;
     private readonly ICurrentAppUser _currentAppUser;
+    private readonly ILogger<StoriesController> _logger;
 
     public StoriesController(
         IStoryGenerator generator,
         VocabulaDbContext dbContext,
-        ICurrentAppUser currentAppUser)
+        ICurrentAppUser currentAppUser,
+        ILogger<StoriesController> logger)
     {
         _generator = generator;
         _dbContext = dbContext;
         _currentAppUser = currentAppUser;
+        _logger = logger;
     }
 
     [HttpPost("generate")]
@@ -46,7 +51,7 @@ public sealed class StoriesController : ControllerBase
 
         try
         {
-            var userId = _currentAppUser.UserId;
+            var userId = await _currentAppUser.GetUserIdAsync();
 
             // The account's chosen learning language drives the profile;
             // the chapters, story and knowledge all live under it.
@@ -109,6 +114,7 @@ public sealed class StoriesController : ControllerBase
                 .Select(g => g.Name)
                 .ToListAsync(cancellationToken);
 
+            var generateStopwatch = Stopwatch.StartNew();
             var story = await _generator.GenerateAsync(
                 // The account's language wins over whatever the client
                 // sends: chapters are always written in the language the
@@ -139,6 +145,10 @@ public sealed class StoriesController : ControllerBase
                 .Select(sc => sc.ChapterNumber)
                 .ToListAsync(cancellationToken);
             int nextChapterNumber = (maxChapter.Count == 0 ? 0 : maxChapter.Max()) + 1;
+            generateStopwatch.Stop();
+            _logger.LogInformation(
+                "Story generation (chapter {ChapterNumber}) took {ElapsedMs} ms",
+                nextChapterNumber, generateStopwatch.ElapsedMilliseconds);
 
             // The model recaps the chapter in the summary field so the next
             // generation continues from a real recap; the truncation is only
@@ -294,7 +304,7 @@ public sealed class StoriesController : ControllerBase
     [HttpGet("chapters")]
     public async Task<ActionResult<StoryChaptersResponse>> GetChaptersAsync(CancellationToken cancellationToken)
     {
-        var userId = _currentAppUser.UserId;
+        var userId = await _currentAppUser.GetUserIdAsync();
 
         // The account's active learning language selects which story is
         // shown: switching languages switches to that language's chapters.
