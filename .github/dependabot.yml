@@ -27,4 +27,4 @@ updates:
       # a 3.x runtime produces MissingMethodException when generating the
       # OpenAPI document. Revisit when a Swashbuckle release targets 3.x.
       - dependency-name: "Microsoft.OpenApi"
-        versions: ["[3.0.0,)"]
+        versions: [">= 3.0.0"]
