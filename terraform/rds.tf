@@ -1,3 +1,7 @@
+data "aws_kms_alias" "rds" {
+  name = "alias/aws/rds"
+}
+
 resource "aws_db_subnet_group" "vocabula" {
   name       = "vocabula"
   subnet_ids = aws_subnet.private[*].id
@@ -17,6 +21,9 @@ resource "aws_db_instance" "vocabula" {
   instance_class    = "db.t4g.micro"
   allocated_storage = 20
   storage_type      = "gp3"
+
+  storage_encrypted = true
+  kms_key_id        = data.aws_kms_alias.rds.target_key_arn
   db_name           = var.db_name
   username          = var.db_username
   password          = var.db_password
