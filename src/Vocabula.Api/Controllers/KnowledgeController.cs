@@ -37,6 +37,57 @@ public sealed class KnowledgeController : ControllerBase
 
     private const int MaxImagesPerUpload = 10;
 
+    /// <summary>
+    /// The vocabulary review page's data, grouped by chapter of the active
+    /// learning language's story: each chapter that introduced words lists
+    /// them with their definition and kind (ai = story-introduced/blue,
+    /// extracted = notebook word/ green). Empty when no language is chosen
+    /// or no chapter has words yet.
+    /// </summary>
+    [HttpGet("vocabulary")]
+    public async Task<ActionResult<VocabularyReviewResponse>> GetVocabularyAsync(CancellationToken cancellationToken)
+    {
+        var userId = await _currentAppUser.GetUserIdAsync();
+
+        var user = await _dbContext.AppUsers
+            .FirstOrDefaultAsync(u => u.Id == userId, cancellationToken);
+        if (user?.LearningLanguage == null)
+        {
+            return Ok(new VocabularyReviewResponse([]));
+        }
+
+        var profile = await _dbContext.LearningProfiles
+            .FirstOrDefaultAsync(lp => lp.UserId == userId && lp.LanguageCode == user.LearningLanguage, cancellationToken);
+        if (profile == null)
+        {
+            return Ok(new VocabularyReviewResponse([]));
+        }
+
+        var chapters = await (
+            from chapter in _dbContext.StoryChapters
+            join story in _dbContext.Stories on chapter.StoryId equals story.Id
+            where story.LearningProfileId == profile.Id
+            orderby chapter.ChapterNumber
+            select new
+            {
+                chapter.ChapterNumber,
+                Title = chapter.Title ?? story.Title,
+                Words = _dbContext.ChapterNewWords
+                    .Where(w => w.ChapterId == chapter.Id)
+                    .OrderBy(w => w.Position)
+                    .Select(w => new VocabularyWordEntry(w.Word, w.Definition, w.Kind))
+                    .ToList()
+            }
+        ).ToListAsync(cancellationToken);
+
+        var withWords = chapters
+            .Where(c => c.Words.Count > 0)
+            .Select(c => new VocabularyChapter(c.ChapterNumber, c.Title, c.Words))
+            .ToList();
+
+        return Ok(new VocabularyReviewResponse(withWords));
+    }
+
     // Each image is fully buffered and base64-encoded in memory for the
     // Mistral call (~35 MB transient per 5 MB photo), so extraction runs
     // with bounded concurrency: peak memory stays ~3 images instead of
@@ -267,3 +318,9 @@ public sealed class KnowledgeController : ControllerBase
         };
     }
 }
+
+public sealed record VocabularyWordEntry(string Word, string? Definition, string? Kind);
+
+public sealed record VocabularyChapter(int ChapterNumber, string Title, IReadOnlyList<VocabularyWordEntry> Words);
+
+public sealed record VocabularyReviewResponse(IReadOnlyList<VocabularyChapter> Chapters);
