@@ -37,6 +37,50 @@ public sealed class KnowledgeController : ControllerBase
 
     private const int MaxImagesPerUpload = 10;
 
+    /// <summary>
+    /// Everything the learner should know so far in the active learning
+    /// language, for the vocabulary review page: notebook vocabulary with
+    /// its translation, and the words the story introduced (with their
+    /// definition). Empty lists when no language is chosen or nothing was
+    /// learned yet.
+    /// </summary>
+    [HttpGet("vocabulary")]
+    public async Task<ActionResult<VocabularyReviewResponse>> GetVocabularyAsync(CancellationToken cancellationToken)
+    {
+        var userId = await _currentAppUser.GetUserIdAsync();
+
+        var user = await _dbContext.AppUsers
+            .FirstOrDefaultAsync(u => u.Id == userId, cancellationToken);
+        if (user?.LearningLanguage == null)
+        {
+            return Ok(new VocabularyReviewResponse([], []));
+        }
+
+        var profile = await _dbContext.LearningProfiles
+            .FirstOrDefaultAsync(lp => lp.UserId == userId && lp.LanguageCode == user.LearningLanguage, cancellationToken);
+        if (profile == null)
+        {
+            return Ok(new VocabularyReviewResponse([], []));
+        }
+
+        var notebook = await _dbContext.VocabularyItems
+            .Where(v => v.LearningProfileId == profile.Id)
+            .OrderBy(v => v.Term)
+            .Select(v => new VocabularyEntry(v.Term, v.Translation))
+            .ToListAsync(cancellationToken);
+
+        var introduced = await (
+            from word in _dbContext.ChapterNewWords
+            join chapter in _dbContext.StoryChapters on word.ChapterId equals chapter.Id
+            join story in _dbContext.Stories on chapter.StoryId equals story.Id
+            where story.LearningProfileId == profile.Id && word.Kind == NewWordKinds.Ai
+            orderby word.Word
+            select new VocabularyEntry(word.Word, word.Definition)
+        ).Distinct().ToListAsync(cancellationToken);
+
+        return Ok(new VocabularyReviewResponse(notebook, introduced));
+    }
+
     // Each image is fully buffered and base64-encoded in memory for the
     // Mistral call (~35 MB transient per 5 MB photo), so extraction runs
     // with bounded concurrency: peak memory stays ~3 images instead of
@@ -267,3 +311,9 @@ public sealed class KnowledgeController : ControllerBase
         };
     }
 }
+
+public sealed record VocabularyEntry(string Term, string? Translation);
+
+public sealed record VocabularyReviewResponse(
+    IReadOnlyList<VocabularyEntry> Notebook,
+    IReadOnlyList<VocabularyEntry> Introduced);
