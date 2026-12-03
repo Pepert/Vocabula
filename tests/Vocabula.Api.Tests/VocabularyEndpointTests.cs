@@ -26,8 +26,7 @@ public sealed class VocabularyEndpointTests
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var body = await response.Content.ReadFromJsonAsync<VocabularyReviewResponse>(JsonOptions);
         Assert.NotNull(body);
-        Assert.Empty(body.Notebook);
-        Assert.Empty(body.Introduced);
+        Assert.Empty(body.Chapters);
     }
 
     [Fact]
@@ -54,7 +53,11 @@ public sealed class VocabularyEndpointTests
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var body = await response.Content.ReadFromJsonAsync<VocabularyReviewResponse>(JsonOptions);
         Assert.NotNull(body);
-        Assert.Contains(body.Notebook, entry => entry.Term == "hej" && entry.Translation == "hello");
-        Assert.Contains(body.Introduced, entry => entry.Term == "sade" && entry.Translation == "said");
+        var chapter = Assert.Single(body.Chapters);
+        Assert.Equal(1, chapter.ChapterNumber);
+        // "sade" is story-introduced (ai/blue); "hej" is a notebook word
+        // appearing in the chapter for the first time (extracted/green).
+        Assert.Contains(chapter.Words, w => w.Word == "sade" && w.Kind == "ai" && w.Definition == "said");
+        Assert.Contains(chapter.Words, w => w.Word == "hej" && w.Kind == "extracted");
     }
 }

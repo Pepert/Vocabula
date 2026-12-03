@@ -38,11 +38,11 @@ public sealed class KnowledgeController : ControllerBase
     private const int MaxImagesPerUpload = 10;
 
     /// <summary>
-    /// Everything the learner should know so far in the active learning
-    /// language, for the vocabulary review page: notebook vocabulary with
-    /// its translation, and the words the story introduced (with their
-    /// definition). Empty lists when no language is chosen or nothing was
-    /// learned yet.
+    /// The vocabulary review page's data, grouped by chapter of the active
+    /// learning language's story: each chapter that introduced words lists
+    /// them with their definition and kind (ai = story-introduced/blue,
+    /// extracted = notebook word/ green). Empty when no language is chosen
+    /// or no chapter has words yet.
     /// </summary>
     [HttpGet("vocabulary")]
     public async Task<ActionResult<VocabularyReviewResponse>> GetVocabularyAsync(CancellationToken cancellationToken)
@@ -53,32 +53,39 @@ public sealed class KnowledgeController : ControllerBase
             .FirstOrDefaultAsync(u => u.Id == userId, cancellationToken);
         if (user?.LearningLanguage == null)
         {
-            return Ok(new VocabularyReviewResponse([], []));
+            return Ok(new VocabularyReviewResponse([]));
         }
 
         var profile = await _dbContext.LearningProfiles
             .FirstOrDefaultAsync(lp => lp.UserId == userId && lp.LanguageCode == user.LearningLanguage, cancellationToken);
         if (profile == null)
         {
-            return Ok(new VocabularyReviewResponse([], []));
+            return Ok(new VocabularyReviewResponse([]));
         }
 
-        var notebook = await _dbContext.VocabularyItems
-            .Where(v => v.LearningProfileId == profile.Id)
-            .OrderBy(v => v.Term)
-            .Select(v => new VocabularyEntry(v.Term, v.Translation))
-            .ToListAsync(cancellationToken);
-
-        var introduced = await (
-            from word in _dbContext.ChapterNewWords
-            join chapter in _dbContext.StoryChapters on word.ChapterId equals chapter.Id
+        var chapters = await (
+            from chapter in _dbContext.StoryChapters
             join story in _dbContext.Stories on chapter.StoryId equals story.Id
-            where story.LearningProfileId == profile.Id && word.Kind == NewWordKinds.Ai
-            orderby word.Word
-            select new VocabularyEntry(word.Word, word.Definition)
-        ).Distinct().ToListAsync(cancellationToken);
+            where story.LearningProfileId == profile.Id
+            orderby chapter.ChapterNumber
+            select new
+            {
+                chapter.ChapterNumber,
+                Title = chapter.Title ?? story.Title,
+                Words = _dbContext.ChapterNewWords
+                    .Where(w => w.ChapterId == chapter.Id)
+                    .OrderBy(w => w.Position)
+                    .Select(w => new VocabularyWordEntry(w.Word, w.Definition, w.Kind))
+                    .ToList()
+            }
+        ).ToListAsync(cancellationToken);
 
-        return Ok(new VocabularyReviewResponse(notebook, introduced));
+        var withWords = chapters
+            .Where(c => c.Words.Count > 0)
+            .Select(c => new VocabularyChapter(c.ChapterNumber, c.Title, c.Words))
+            .ToList();
+
+        return Ok(new VocabularyReviewResponse(withWords));
     }
 
     // Each image is fully buffered and base64-encoded in memory for the
@@ -312,8 +319,8 @@ public sealed class KnowledgeController : ControllerBase
     }
 }
 
-public sealed record VocabularyEntry(string Term, string? Translation);
+public sealed record VocabularyWordEntry(string Word, string? Definition, string? Kind);
 
-public sealed record VocabularyReviewResponse(
-    IReadOnlyList<VocabularyEntry> Notebook,
-    IReadOnlyList<VocabularyEntry> Introduced);
+public sealed record VocabularyChapter(int ChapterNumber, string Title, IReadOnlyList<VocabularyWordEntry> Words);
+
+public sealed record VocabularyReviewResponse(IReadOnlyList<VocabularyChapter> Chapters);
