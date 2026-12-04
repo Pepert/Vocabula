@@ -45,6 +45,15 @@ public sealed class StoryGenerator : IStoryGenerator
 
     private const double Temperature = 0.4;
 
+    // A system role anchors instruction-following better than a single
+    // user message: the model must obey the constraints below and answer
+    // with the JSON schema, nothing else.
+    private const string SystemMessage =
+        "You are Vocabula's story writer. You write one chapter at a time of an ongoing "
+        + "beginner-level story in the language the learner is studying, using only the "
+        + "vocabulary and grammar supplied for that learner. You always answer with the "
+        + "supplied JSON schema, exactly and nothing else.";
+
     // The new-word limit is enforced in code; the model gets this many
     // chances to rewrite before the latest attempt is returned as-is.
     private const int MaxRewrites = 2;
@@ -94,6 +103,7 @@ public sealed class StoryGenerator : IStoryGenerator
 
         var messages = new List<object>
         {
+            new { role = "system", content = SystemMessage },
             new { role = "user", content = BuildUserPrompt(knowledge, knowledgeJson, previousStorySummary, acquiredVocabulary, acquiredGrammar, definitionLanguage) }
         };
 
@@ -152,33 +162,37 @@ public sealed class StoryGenerator : IStoryGenerator
         string definitionLanguage)
     {
         var continuationInstruction = string.IsNullOrWhiteSpace(previousStorySummary)
-            ? "Write a very short, simple beginner story in "
+            ? "Write the first chapter of a simple beginner story in "
             : "Continue the following story with its next chapter, at the same simple beginner level, in ";
 
         var constraints =
             "STRICT CONSTRAINTS: " +
             "1. Write at beginner level with short, simple sentences. " +
-            "2. Write the title of THIS chapter in " + knowledge.TargetLanguage + " (never in another language), " +
+            "2. LENGTH: write the chapter as 2 to 5 paragraphs separated by a blank line, roughly 120 to 250 words in total. " +
+            "Aim for 3 or 4 paragraphs; the more vocabulary is supplied below, the longer the chapter may be, and with very little vocabulary 2 paragraphs are enough. " +
+            "Every paragraph must move the story forward — never pad with repetition. " +
+            "3. Write the title of THIS chapter in " + knowledge.TargetLanguage + " (never in another language), " +
             "maximum 4 words, favouring words from the supplied vocabulary. " +
-            "3. Use ONLY the vocabulary and grammar supplied below, plus the basic function words needed to form sentences. " +
-            "4. You may use AT MOST 3 words that are not in the supplied lists. " +
+            "4. Use ONLY the vocabulary and grammar supplied below, plus the basic function words needed to form sentences. " +
+            "5. You may use AT MOST 3 words that are not in the supplied lists. " +
             "Count them before answering: if you find more than 3, rewrite the chapter with simpler wording instead of answering. " +
             "List every such word in potentiallyNewLanguage. " +
-            "5. If the chapter contains dialogue, put every spoken line on its own line, " +
+            "6. If the chapter contains dialogue, put every spoken line on its own line, " +
             "starting with an em dash followed by a space (example: — Hej, säger Anna.). " +
-            "6. Include at most one emoji in the chapter. " +
-            "7. Do not claim an item was used unless it appears in the story. " +
-            "8. Write in the summary field 1 to 3 short sentences in " + knowledge.TargetLanguage + " " +
+            "7. Include at most one emoji in the chapter. " +
+            "8. Do not claim an item was used unless it appears in the story. " +
+            "9. Write in the summary field 1 to 3 short sentences in " + knowledge.TargetLanguage + " " +
             "at the learner's level, recapping what happened in this chapter, so the next chapter can continue the story. " +
-            "9. Never list proper nouns (people's names, place names) in newWords or potentiallyNewLanguage — " +
+            "10. Never list proper nouns (people's names, place names) in newWords or potentiallyNewLanguage — " +
             "they are not vocabulary to learn; reuse the same character names as earlier chapters. " +
             "Every word of a supplied multi-word entry counts as known (knowing 'Vad heter du?' means 'heter' is known). " +
             "There are no unimportant words: every word of the story that is not in the supplied lists and not a proper noun " +
             "must appear in potentiallyNewLanguage and newWords, with no exception — even words that look basic or international. " +
             "Every entry in newWords is a content word that appears in the story and is not already known, " +
             "with a short " + definitionLanguage + " definition a beginner can understand. " +
-            "10. In wordGlosses, give a short word-level " + definitionLanguage + " gloss for EVERY supplied-vocabulary word that appears in the story " +
+            "11. In wordGlosses, give a short word-level " + definitionLanguage + " gloss for EVERY supplied-vocabulary word that appears in the story " +
             "(example: bor -> live; Solna -> Solna, an area of Stockholm). " +
+            "A supplied word that appears in the story without a gloss is an error — always include it. " +
             "The gloss is for the single word, never the notebook's full phrase translation.\n\n";
 
         var acquiredSection =
@@ -204,7 +218,8 @@ public sealed class StoryGenerator : IStoryGenerator
                " words that are not in the supplied lists: " + string.Join(", ", newWords) + ". " +
                "Rewrite the chapter with the same constraints and the same JSON output format, " +
                "replacing these words with supplied vocabulary wherever possible. " +
-               "Keep the same story and the same summary.";
+               "Keep the same story and the same summary, and keep the requested length " +
+               "(2 to 5 paragraphs) — do not shorten the chapter.";
     }
 
     private static IEnumerable<string> CollectAllowedTerms(
