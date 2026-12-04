@@ -35,7 +35,7 @@ public sealed class KnowledgeController : ControllerBase
         _logger = logger;
     }
 
-    private const int MaxImagesPerUpload = 10;
+    private const int MaxImagesPerUpload = 5;
 
     /// <summary>
     /// The vocabulary review page's data, grouped by chapter of the active
@@ -90,12 +90,15 @@ public sealed class KnowledgeController : ControllerBase
 
     // Each image is fully buffered and base64-encoded in memory for the
     // Mistral call (~35 MB transient per 5 MB photo), so extraction runs
-    // with bounded concurrency: peak memory stays ~3 images instead of
-    // scaling with the upload count (unbounded parallelism OOMed the task).
-    private const int MaxConcurrentExtractions = 3;
+    // with bounded concurrency: peak memory stays ~5 images (~175 MB,
+    // well inside the 2 GB task) instead of scaling with the upload count
+    // (unbounded parallelism OOMed the task). 5 concurrent also matches the
+    // per-upload cap, so one batch finishes in a single wave - vision calls
+    // take several seconds each and the ALB drops requests idle past 60 s.
+    private const int MaxConcurrentExtractions = 5;
 
     [HttpPost("extract")]
-    [RequestSizeLimit(100_000_000)] // 10 MB per image, up to 10 images
+    [RequestSizeLimit(60_000_000)] // 10 MB per image, up to 5 images
     public async Task<ActionResult<NotebookKnowledge>> ExtractAsync(
         [FromForm] ImageUploadRequest request,
         CancellationToken cancellationToken)

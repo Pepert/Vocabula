@@ -36,34 +36,34 @@ public sealed class StoryFlowTests
     }
 
     [Fact]
-    public async Task Extract_MoreThanTenImages_Returns400()
+    public async Task Extract_MoreThanFiveImages_Returns400()
     {
         using var factory = new AuthenticatedWebApplicationFactory();
         using var client = factory.CreateClient();
         factory.SeedUser(learningLanguage: "sv");
 
-        using var form = AuthenticatedWebApplicationFactory.NotebookForm(imageCount: 11);
+        using var form = AuthenticatedWebApplicationFactory.NotebookForm(imageCount: 6);
         using var response = await client.PostAsync("/api/knowledge/extract", form);
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
     }
 
     [Fact]
-    public async Task Extract_TenImages_NeverExceedsConcurrencyCap()
+    public async Task Extract_FiveImages_NeverExceedsConcurrencyCap()
     {
         using var factory = new AuthenticatedWebApplicationFactory();
         using var client = factory.CreateClient();
         factory.SeedUser(learningLanguage: "sv");
 
         // The fake extractor holds each call open 100 ms, so without a cap
-        // all 10 images would be in flight at once.
-        using var form = AuthenticatedWebApplicationFactory.NotebookForm(imageCount: 10);
+        // all 5 images would be in flight at once.
+        using var form = AuthenticatedWebApplicationFactory.NotebookForm(imageCount: 5);
         using var response = await client.PostAsync("/api/knowledge/extract", form);
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.True(
-            factory.MaxConcurrentExtractionsObserved <= 3,
-            $"expected at most 3 concurrent extractions, saw {factory.MaxConcurrentExtractionsObserved}");
+            factory.MaxConcurrentExtractionsObserved <= 5,
+            $"expected at most 5 concurrent extractions, saw {factory.MaxConcurrentExtractionsObserved}");
         Assert.True(
             factory.MaxConcurrentExtractionsObserved >= 2,
             "expected extractions to overlap up to the cap, saw no overlap");
