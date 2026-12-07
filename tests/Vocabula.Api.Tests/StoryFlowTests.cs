@@ -90,14 +90,14 @@ public sealed class StoryFlowTests
         {
             using var generate = await client.PostAsync(
                 "/api/stories/generate",
-                AuthenticatedWebApplicationFactory.KnowledgeJson(knowledge));
+                AuthenticatedWebApplicationFactory.KnowledgeJson(knowledge!));
             Assert.Equal(HttpStatusCode.OK, generate.StatusCode);
         }
 
         // The fourth is over the daily limit.
         using var rejected = await client.PostAsync(
             "/api/stories/generate",
-            AuthenticatedWebApplicationFactory.KnowledgeJson(knowledge));
+            AuthenticatedWebApplicationFactory.KnowledgeJson(knowledge!));
 
         Assert.Equal((HttpStatusCode)429, rejected.StatusCode);
         Assert.True(rejected.Headers.Contains("Retry-After"), "the 429 must carry a Retry-After header");
@@ -124,7 +124,7 @@ public sealed class StoryFlowTests
         {
             using var generate = await client.PostAsync(
                 "/api/stories/generate",
-                AuthenticatedWebApplicationFactory.KnowledgeJson(knowledge));
+                AuthenticatedWebApplicationFactory.KnowledgeJson(knowledge!));
             Assert.Equal(HttpStatusCode.OK, generate.StatusCode);
         }
 
@@ -156,7 +156,7 @@ public sealed class StoryFlowTests
         {
             using var generate = await client.PostAsync(
                 "/api/stories/generate",
-                AuthenticatedWebApplicationFactory.KnowledgeJson(knowledge));
+                AuthenticatedWebApplicationFactory.KnowledgeJson(knowledge!));
             Assert.Equal(HttpStatusCode.OK, generate.StatusCode);
 
             // The generate response carries the new chapter's number so the
@@ -214,13 +214,13 @@ public sealed class StoryFlowTests
         // Chapter 1: no previous story state exists yet.
         using var first = await client.PostAsync(
             "/api/stories/generate",
-            AuthenticatedWebApplicationFactory.KnowledgeJson(knowledge));
+            AuthenticatedWebApplicationFactory.KnowledgeJson(knowledge!));
         Assert.Equal(HttpStatusCode.OK, first.StatusCode);
 
         // Chapter 2: the state persisted after chapter 1 is fed back in.
         using var second = await client.PostAsync(
             "/api/stories/generate",
-            AuthenticatedWebApplicationFactory.KnowledgeJson(knowledge));
+            AuthenticatedWebApplicationFactory.KnowledgeJson(knowledge!));
         Assert.Equal(HttpStatusCode.OK, second.StatusCode);
 
         Assert.Equal(2, factory.ReceivedStoryStates.Count);
@@ -285,7 +285,7 @@ public sealed class StoryFlowTests
             .Content.ReadFromJsonAsync<NotebookKnowledge>(JsonOptions);
         Assert.NotNull(knowledge);
         using (var generate = await client.PostAsync(
-            "/api/stories/generate", AuthenticatedWebApplicationFactory.KnowledgeJson(knowledge)))
+            "/api/stories/generate", AuthenticatedWebApplicationFactory.KnowledgeJson(knowledge!)))
         {
             Assert.Equal(HttpStatusCode.OK, generate.StatusCode);
         }
@@ -305,7 +305,7 @@ public sealed class StoryFlowTests
         knowledge = await (await client.PostAsync("/api/knowledge/extract", frenchForm))
             .Content.ReadFromJsonAsync<NotebookKnowledge>(JsonOptions);
         using (var generate = await client.PostAsync(
-            "/api/stories/generate", AuthenticatedWebApplicationFactory.KnowledgeJson(knowledge)))
+            "/api/stories/generate", AuthenticatedWebApplicationFactory.KnowledgeJson(knowledge!)))
         {
             var generated = await generate.Content.ReadFromJsonAsync<GenerateStub>(JsonOptions);
             Assert.NotNull(generated);
@@ -321,13 +321,13 @@ public sealed class StoryFlowTests
         // The quota is shared across languages: with one Swedish and one
         // French chapter spent, only today's third chapter is left.
         using (var generate = await client.PostAsync(
-            "/api/stories/generate", AuthenticatedWebApplicationFactory.KnowledgeJson(knowledge)))
+            "/api/stories/generate", AuthenticatedWebApplicationFactory.KnowledgeJson(knowledge!)))
         {
             Assert.Equal(HttpStatusCode.OK, generate.StatusCode);
         }
 
         using var rejected = await client.PostAsync(
-            "/api/stories/generate", AuthenticatedWebApplicationFactory.KnowledgeJson(knowledge));
+            "/api/stories/generate", AuthenticatedWebApplicationFactory.KnowledgeJson(knowledge!));
         Assert.Equal((HttpStatusCode)429, rejected.StatusCode);
     }
 
