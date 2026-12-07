@@ -39,10 +39,11 @@ public sealed class KnowledgeController : ControllerBase
 
     /// <summary>
     /// The vocabulary review page's data, grouped by chapter of the active
-    /// learning language's story: each chapter that introduced words lists
-    /// them with their definition and kind (ai = story-introduced/blue,
-    /// extracted = notebook word/ green). Empty when no language is chosen
-    /// or no chapter has words yet.
+    /// learning language's story. Each chapter section splits its words:
+    /// Words = highlighted in the story (ai = story-introduced/blue,
+    /// extracted = notebook word/green), ExtraWords = vocabulary extracted
+    /// from the pages that fed that chapter but never used in the story.
+    /// Empty when no language is chosen or no chapter has words yet.
     /// </summary>
     [HttpGet("vocabulary")]
     public async Task<ActionResult<VocabularyReviewResponse>> GetVocabularyAsync(CancellationToken cancellationToken)
@@ -70,6 +71,7 @@ public sealed class KnowledgeController : ControllerBase
             orderby chapter.ChapterNumber
             select new
             {
+                chapter.Id,
                 chapter.ChapterNumber,
                 Title = chapter.Title ?? story.Title,
                 Words = _dbContext.ChapterNewWords
@@ -80,9 +82,46 @@ public sealed class KnowledgeController : ControllerBase
             }
         ).ToListAsync(cancellationToken);
 
+        // Notebook words extracted from the pages assigned to each chapter,
+        // merged into that chapter's section (deduped against the story words).
+        var assignedItems = await _dbContext.VocabularyItems
+            .Where(item => item.ChapterId != null)
+            .Select(item => new { ChapterId = item.ChapterId!.Value, item.Term, item.Translation })
+            .ToListAsync(cancellationToken);
+        var itemsByChapter = assignedItems
+            .GroupBy(item => item.ChapterId)
+            .ToDictionary(group => group.Key, group => group.ToList());
+
+        // A word appears once on the review page, in its earliest chapter:
+        // later chapters must not repeat words introduced earlier. Words
+        // highlighted in the story stay in Words; extracted words the story
+        // never used go to ExtraWords (the foldable part of the section).
+        var seenGlobally = new HashSet<string>(StringComparer.Ordinal);
         var withWords = chapters
-            .Where(c => c.Words.Count > 0)
-            .Select(c => new VocabularyChapter(c.ChapterNumber, c.Title, c.Words))
+            .Select(c =>
+            {
+                var words = new List<VocabularyWordEntry>();
+                foreach (var word in c.Words)
+                {
+                    if (seenGlobally.Add(word.Word.ToLowerInvariant()))
+                    {
+                        words.Add(word);
+                    }
+                }
+                var extraWords = new List<VocabularyWordEntry>();
+                if (itemsByChapter.TryGetValue(c.Id, out var items))
+                {
+                    foreach (var item in items.OrderBy(i => i.Term, StringComparer.Ordinal))
+                    {
+                        if (seenGlobally.Add(item.Term.ToLowerInvariant()))
+                        {
+                            extraWords.Add(new VocabularyWordEntry(item.Term, item.Translation, NewWordKinds.Extracted));
+                        }
+                    }
+                }
+                return new VocabularyChapter(c.ChapterNumber, c.Title, words, extraWords);
+            })
+            .Where(c => c.Words.Count + c.ExtraWords.Count > 0)
             .ToList();
 
         return Ok(new VocabularyReviewResponse(withWords));
@@ -324,6 +363,10 @@ public sealed class KnowledgeController : ControllerBase
 
 public sealed record VocabularyWordEntry(string Word, string? Definition, string? Kind);
 
-public sealed record VocabularyChapter(int ChapterNumber, string Title, IReadOnlyList<VocabularyWordEntry> Words);
+public sealed record VocabularyChapter(
+    int ChapterNumber,
+    string Title,
+    IReadOnlyList<VocabularyWordEntry> Words,
+    IReadOnlyList<VocabularyWordEntry> ExtraWords);
 
 public sealed record VocabularyReviewResponse(IReadOnlyList<VocabularyChapter> Chapters);
