@@ -39,10 +39,11 @@ public sealed class KnowledgeController : ControllerBase
 
     /// <summary>
     /// The vocabulary review page's data, grouped by chapter of the active
-    /// learning language's story: each chapter that introduced words lists
-    /// them with their definition and kind (ai = story-introduced/blue,
-    /// extracted = notebook word/ green). Empty when no language is chosen
-    /// or no chapter has words yet.
+    /// learning language's story. Each chapter section lists the words the
+    /// story introduced or first used (ai = story-introduced/blue,
+    /// extracted = notebook word/green) PLUS every vocabulary word extracted
+    /// from the pages that fed that chapter, whether or not the story used
+    /// it. Empty when no language is chosen or no chapter has words yet.
     /// </summary>
     [HttpGet("vocabulary")]
     public async Task<ActionResult<VocabularyReviewResponse>> GetVocabularyAsync(CancellationToken cancellationToken)
@@ -70,6 +71,7 @@ public sealed class KnowledgeController : ControllerBase
             orderby chapter.ChapterNumber
             select new
             {
+                chapter.Id,
                 chapter.ChapterNumber,
                 Title = chapter.Title ?? story.Title,
                 Words = _dbContext.ChapterNewWords
@@ -80,9 +82,36 @@ public sealed class KnowledgeController : ControllerBase
             }
         ).ToListAsync(cancellationToken);
 
+        // Notebook words extracted from the pages assigned to each chapter,
+        // merged into that chapter's section (deduped against the story words).
+        var assignedItems = await _dbContext.VocabularyItems
+            .Where(item => item.ChapterId != null)
+            .Select(item => new { ChapterId = item.ChapterId!.Value, item.Term, item.Translation })
+            .ToListAsync(cancellationToken);
+        var itemsByChapter = assignedItems
+            .GroupBy(item => item.ChapterId)
+            .ToDictionary(group => group.Key, group => group.ToList());
+
         var withWords = chapters
+            .Select(c =>
+            {
+                var words = c.Words.ToList();
+                var seen = new HashSet<string>(
+                    c.Words.Select(w => w.Word.ToLowerInvariant()),
+                    StringComparer.Ordinal);
+                if (itemsByChapter.TryGetValue(c.Id, out var items))
+                {
+                    foreach (var item in items.OrderBy(i => i.Term, StringComparer.Ordinal))
+                    {
+                        if (seen.Add(item.Term.ToLowerInvariant()))
+                        {
+                            words.Add(new VocabularyWordEntry(item.Term, item.Translation, NewWordKinds.Extracted));
+                        }
+                    }
+                }
+                return new VocabularyChapter(c.ChapterNumber, c.Title, words);
+            })
             .Where(c => c.Words.Count > 0)
-            .Select(c => new VocabularyChapter(c.ChapterNumber, c.Title, c.Words))
             .ToList();
 
         return Ok(new VocabularyReviewResponse(withWords));

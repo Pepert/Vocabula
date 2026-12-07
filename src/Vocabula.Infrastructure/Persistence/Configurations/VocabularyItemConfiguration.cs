@@ -19,6 +19,9 @@ public sealed class VocabularyItemConfiguration : IEntityTypeConfiguration<Vocab
             .HasColumnName("learning_profile_id")
             .IsRequired();
 
+        builder.Property(i => i.ChapterId)
+            .HasColumnName("chapter_id");
+
         builder.Property(i => i.Term)
             .HasColumnName("term")
             .IsRequired();
@@ -57,6 +60,14 @@ public sealed class VocabularyItemConfiguration : IEntityTypeConfiguration<Vocab
             .HasForeignKey(i => i.LearningProfileId)
             .HasConstraintName("fk_vocabulary_items_learning_profiles")
             .OnDelete(DeleteBehavior.Cascade);
+
+        // The chapter link is informational: deleting a chapter must not
+        // delete the vocabulary item (the profile cascade handles cleanup).
+        builder.HasOne<StoryChapter>()
+            .WithMany()
+            .HasForeignKey(i => i.ChapterId)
+            .HasConstraintName("fk_vocabulary_items_story_chapters")
+            .OnDelete(DeleteBehavior.SetNull);
 
         builder.Navigation(i => i.LearningProfile)
             .HasField("_learningProfile")

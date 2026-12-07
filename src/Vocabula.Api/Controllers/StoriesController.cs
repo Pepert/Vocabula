@@ -280,6 +280,17 @@ public sealed class StoriesController : ControllerBase
                     nextChapterNumber, userId);
             }
 
+            // Words extracted from the pages just uploaded belong to this
+            // chapter's review section, whether or not the story used them
+            // (the app always extracts right before generating).
+            var unassignedItems = await _dbContext.VocabularyItems
+                .Where(item => item.LearningProfileId == learningProfile.Id && item.ChapterId == null)
+                .ToListAsync(cancellationToken);
+            foreach (var item in unassignedItems)
+            {
+                item.ChapterId = chapter.Id;
+            }
+
             // Update story current summary and continuity state: the next
             // chapter is generated from both, keeping characters, setting
             // and plot consistent across chapters.

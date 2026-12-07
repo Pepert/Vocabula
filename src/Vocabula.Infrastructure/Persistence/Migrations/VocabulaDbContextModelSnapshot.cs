@@ -296,6 +296,10 @@ namespace Vocabula.Infrastructure.Persistence.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("id");
 
+                    b.Property<Guid?>("ChapterId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("chapter_id");
+
                     b.Property<DateTimeOffset>("FirstSeenAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("first_seen_at");
@@ -329,6 +333,8 @@ namespace Vocabula.Infrastructure.Persistence.Migrations
                         .HasColumnName("translation");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("ChapterId");
 
                     b.HasIndex("LearningProfileId", "FirstSeenAt")
                         .HasDatabaseName("ix_vocabulary_items_learning_profile_id_first_seen_at");
@@ -416,6 +422,12 @@ namespace Vocabula.Infrastructure.Persistence.Migrations
 
             modelBuilder.Entity("Vocabula.Core.Domain.VocabularyItem", b =>
                 {
+                    b.HasOne("Vocabula.Core.Domain.StoryChapter", null)
+                        .WithMany()
+                        .HasForeignKey("ChapterId")
+                        .OnDelete(DeleteBehavior.SetNull)
+                        .HasConstraintName("fk_vocabulary_items_story_chapters");
+
                     b.HasOne("Vocabula.Core.Domain.LearningProfile", "LearningProfile")
                         .WithMany("VocabularyItems")
                         .HasForeignKey("LearningProfileId")
