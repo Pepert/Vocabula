@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Net;
+using System.Text.Json;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -125,6 +126,7 @@ public sealed class StoriesController : ControllerBase
                 acquiredVocabulary,
                 acquiredGrammar,
                 LearningLanguages.EnglishNameOf(user.Language) ?? "English",
+                storyEntity?.StoryState,
                 cancellationToken);
 
             if (storyEntity == null)
@@ -278,8 +280,13 @@ public sealed class StoriesController : ControllerBase
                     nextChapterNumber, userId);
             }
 
-            // Update story current summary
+            // Update story current summary and continuity state: the next
+            // chapter is generated from both, keeping characters, setting
+            // and plot consistent across chapters.
             storyEntity.CurrentSummary = summary;
+            storyEntity.StoryState = JsonSerializer.Serialize(
+                story.StoryState,
+                new JsonSerializerOptions(JsonSerializerDefaults.Web));
 
             await _dbContext.SaveChangesAsync(cancellationToken);
 

@@ -11,5 +11,6 @@ public interface IStoryGenerator
         IReadOnlyList<string>? acquiredVocabulary = null,
         IReadOnlyList<string>? acquiredGrammar = null,
         string? definitionLanguageName = null,
+        string? previousStoryState = null,
         CancellationToken cancellationToken = default);
 }

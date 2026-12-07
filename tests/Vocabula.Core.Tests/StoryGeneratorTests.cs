@@ -13,6 +13,11 @@ public sealed class StoryGeneratorTests
         [],
         []);
 
+    private static readonly StoryState SampleState = new(
+        "Anna (a teacher), Erik (her neighbour)",
+        "Stockholm, Sweden",
+        "Chapter 1: Anna and Erik met at a café.");
+
     private sealed class RecordingMistralClient : IMistralClient
     {
         private readonly Queue<GeneratedStory> _responses = new();
@@ -53,7 +58,8 @@ public sealed class StoryGeneratorTests
         [],
         "Hon säger hej.",
         [new NewWordDefinition("sade", "said")],
-        [new WordGloss("sade", "said (past of säga)")]);
+        [new WordGloss("sade", "said (past of säga)")],
+        SampleState);
 
     // "sade" is the only word outside the supplied "hej" vocabulary,
     // so this story passes the code-enforced word cap without a rewrite.
@@ -65,7 +71,8 @@ public sealed class StoryGeneratorTests
         [],
         "Han äter banan.",
         [new NewWordDefinition("klockan", "clock")],
-        []);
+        [],
+        SampleState);
 
     [Fact]
     public async Task GenerateAsync_WithPreviousSummary_PromptsForContinuation()
@@ -164,6 +171,75 @@ public sealed class StoryGeneratorTests
 
         Assert.Contains("EVERY supplied-vocabulary word that appears in the story", content);
         Assert.Contains("without a gloss is an error", content);
+    }
+
+    [Fact]
+    public async Task GenerateAsync_SchemaRequiresStoryState()
+    {
+        var client = new RecordingMistralClient();
+        client.Enqueue(ValidStory());
+        var generator = new StoryGenerator(client, "mistral-medium-latest");
+
+        await generator.GenerateAsync(Knowledge, "sv", cancellationToken: default);
+
+        var schema = JsonSerializer.SerializeToDocument(client.Requests[0])
+            .RootElement
+            .GetProperty("response_format")
+            .GetProperty("json_schema")
+            .GetProperty("schema");
+
+        Assert.Contains("storyState", schema.GetProperty("required")
+            .EnumerateArray()
+            .Select(required => required.GetString()));
+        var state = schema.GetProperty("properties").GetProperty("storyState");
+        foreach (var field in new[] { "characters", "setting", "plotSoFar" })
+        {
+            Assert.Contains(field, state.GetProperty("required")
+                .EnumerateArray()
+                .Select(required => required.GetString()));
+            Assert.Equal("string", state.GetProperty("properties").GetProperty(field).GetProperty("type").GetString());
+        }
+    }
+
+    [Fact]
+    public async Task GenerateAsync_WithPreviousStoryState_IncludesItAndDemandsContinuity()
+    {
+        var client = new RecordingMistralClient();
+        client.Enqueue(ValidStory());
+        var generator = new StoryGenerator(client, "mistral-medium-latest");
+
+        var stateJson = JsonSerializer.Serialize(SampleState);
+        await generator.GenerateAsync(
+            Knowledge,
+            "sv",
+            previousStorySummary: "Anna träffade Erik på ett café.",
+            definitionLanguageName: null,
+            previousStoryState: stateJson,
+            cancellationToken: default);
+
+        var content = MessageContent(client);
+
+        Assert.Contains("Story state so far (JSON):", content);
+        Assert.Contains("Anna (a teacher)", content);
+        Assert.Contains("CONTINUITY: continue exactly from the story state", content);
+        Assert.Contains("same characters with the same traits", content);
+        Assert.Contains("UPDATED storyState", content);
+    }
+
+    [Fact]
+    public async Task GenerateAsync_WithoutPreviousStoryState_OmitsStateSectionButKeepsRule()
+    {
+        var client = new RecordingMistralClient();
+        client.Enqueue(ValidStory());
+        var generator = new StoryGenerator(client, "mistral-medium-latest");
+
+        await generator.GenerateAsync(Knowledge, "sv", cancellationToken: default);
+
+        var content = MessageContent(client);
+
+        Assert.DoesNotContain("Story state so far", content);
+        // First chapter: the model must create the state from the chapter.
+        Assert.Contains("If no story state is supplied (first chapter), create it", content);
     }
 
     [Fact]
@@ -413,7 +489,8 @@ public sealed class StoryGeneratorTests
                 new NewWordDefinition("bananer", "bananas"),
                 new NewWordDefinition("fiende", "enemy") // fantasy claim: not in the story
             ],
-            [new WordGloss("katten", "the cat")]));
+            [new WordGloss("katten", "the cat")],
+            SampleState));
         var generator = new StoryGenerator(client, "mistral-medium-latest");
 
         var story = await generator.GenerateAsync(Knowledge, "sv", cancellationToken: default);
@@ -506,7 +583,8 @@ public sealed class StoryGeneratorTests
             [],
             "Erik frågar.",
             [new NewWordDefinition("heter", "is called")],
-            []));
+            [],
+            SampleState));
         var generator = new StoryGenerator(client, "mistral-medium-latest");
 
         var story = await generator.GenerateAsync(
@@ -532,7 +610,8 @@ public sealed class StoryGeneratorTests
             [],
             "Solen skiner.",
             [new NewWordDefinition("Solen", "the sun")],
-            [new WordGloss("solen", "the sun")]));
+            [new WordGloss("solen", "the sun")],
+            SampleState));
         var generator = new StoryGenerator(client, "mistral-medium-latest");
 
         var story = await generator.GenerateAsync(Knowledge, "sv", cancellationToken: default);

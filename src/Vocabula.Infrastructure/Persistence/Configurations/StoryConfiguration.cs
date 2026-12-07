@@ -26,6 +26,9 @@ public sealed class StoryConfiguration : IEntityTypeConfiguration<Story>
         builder.Property(s => s.CurrentSummary)
             .HasColumnName("current_summary");
 
+        builder.Property(s => s.StoryState)
+            .HasColumnName("story_state");
+
         builder.HasOne(s => s.LearningProfile)
             .WithMany(p => p.Stories)
             .HasForeignKey(s => s.LearningProfileId)

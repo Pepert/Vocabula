@@ -17,7 +17,7 @@ namespace Vocabula.Infrastructure.Persistence.Migrations
         {
 #pragma warning disable 612, 618
             modelBuilder
-                .HasAnnotation("ProductVersion", "10.0.14")
+                .HasAnnotation("ProductVersion", "10.0.15")
                 .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
@@ -228,6 +228,10 @@ namespace Vocabula.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("LearningProfileId")
                         .HasColumnType("uuid")
                         .HasColumnName("learning_profile_id");
+
+                    b.Property<string>("StoryState")
+                        .HasColumnType("text")
+                        .HasColumnName("story_state");
 
                     b.Property<string>("Title")
                         .IsRequired()
