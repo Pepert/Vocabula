@@ -8,4 +8,5 @@ public sealed record GeneratedStory(
     IReadOnlyList<string> PotentiallyNewLanguage,
     string Summary,
     IReadOnlyList<NewWordDefinition> NewWords,
-    IReadOnlyList<WordGloss> WordGlosses);
+    IReadOnlyList<WordGloss> WordGlosses,
+    StoryState StoryState);

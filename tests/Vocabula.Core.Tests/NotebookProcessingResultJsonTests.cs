@@ -22,7 +22,8 @@ public sealed class NotebookProcessingResultJsonTests
                 [],
                 "De säger hej.",
                 [],
-                []));
+                [],
+                new StoryState("Anna", "Stockholm", "Chapter 1.")));
 
         var json = NotebookProcessingResultJson.Serialize(result);
 

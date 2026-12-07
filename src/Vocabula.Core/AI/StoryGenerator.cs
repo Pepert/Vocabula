@@ -8,7 +8,7 @@ public sealed class StoryGenerator : IStoryGenerator
     private const string StorySchema = "{\n" +
         "  \"type\": \"object\",\n" +
         "  \"additionalProperties\": false,\n" +
-        "  \"required\": [\"title\", \"story\", \"usedVocabulary\", \"usedGrammarPoints\", \"potentiallyNewLanguage\", \"summary\", \"newWords\", \"wordGlosses\"],\n" +
+        "  \"required\": [\"title\", \"story\", \"usedVocabulary\", \"usedGrammarPoints\", \"potentiallyNewLanguage\", \"summary\", \"newWords\", \"wordGlosses\", \"storyState\"],\n" +
         "  \"properties\": {\n" +
         "    \"title\": { \"type\": \"string\" },\n" +
         "    \"story\": { \"type\": \"string\" },\n" +
@@ -38,6 +38,16 @@ public sealed class StoryGenerator : IStoryGenerator
         "          \"word\": { \"type\": \"string\" },\n" +
         "          \"gloss\": { \"type\": \"string\" }\n" +
         "        }\n" +
+        "      }\n" +
+        "    },\n" +
+        "    \"storyState\": {\n" +
+        "      \"type\": \"object\",\n" +
+        "      \"additionalProperties\": false,\n" +
+        "      \"required\": [\"characters\", \"setting\", \"plotSoFar\"],\n" +
+        "      \"properties\": {\n" +
+        "        \"characters\": { \"type\": \"string\" },\n" +
+        "        \"setting\": { \"type\": \"string\" },\n" +
+        "        \"plotSoFar\": { \"type\": \"string\" }\n" +
         "      }\n" +
         "    }\n" +
         "  }\n" +
@@ -83,6 +93,7 @@ public sealed class StoryGenerator : IStoryGenerator
         IReadOnlyList<string>? acquiredVocabulary = null,
         IReadOnlyList<string>? acquiredGrammar = null,
         string? definitionLanguageName = null,
+        string? previousStoryState = null,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(knowledge);
@@ -104,7 +115,7 @@ public sealed class StoryGenerator : IStoryGenerator
         var messages = new List<object>
         {
             new { role = "system", content = SystemMessage },
-            new { role = "user", content = BuildUserPrompt(knowledge, knowledgeJson, previousStorySummary, acquiredVocabulary, acquiredGrammar, definitionLanguage) }
+            new { role = "user", content = BuildUserPrompt(knowledge, knowledgeJson, previousStorySummary, acquiredVocabulary, acquiredGrammar, definitionLanguage, previousStoryState) }
         };
 
         var rewrites = 0;
@@ -159,7 +170,8 @@ public sealed class StoryGenerator : IStoryGenerator
         string? previousStorySummary,
         IReadOnlyList<string>? acquiredVocabulary,
         IReadOnlyList<string>? acquiredGrammar,
-        string definitionLanguage)
+        string definitionLanguage,
+        string? previousStoryState)
     {
         var continuationInstruction = string.IsNullOrWhiteSpace(previousStorySummary)
             ? "Write the first chapter of a simple beginner story in "
@@ -193,7 +205,11 @@ public sealed class StoryGenerator : IStoryGenerator
             "11. In wordGlosses, give a short word-level " + definitionLanguage + " gloss for EVERY supplied-vocabulary word that appears in the story " +
             "(example: bor -> live; Solna -> Solna, an area of Stockholm). " +
             "A supplied word that appears in the story without a gloss is an error — always include it. " +
-            "The gloss is for the single word, never the notebook's full phrase translation.\n\n";
+            "The gloss is for the single word, never the notebook's full phrase translation. " +
+            "12. CONTINUITY: continue exactly from the story state below — same characters with the same traits, " +
+            "same setting, no contradictions with earlier chapters (a dog never becomes a human, nobody orders " +
+            "a drink they cannot have). If no story state is supplied (first chapter), create it from this chapter. " +
+            "Return the UPDATED storyState (characters, setting, plotSoFar including this chapter) in the storyState field.\n\n";
 
         var acquiredSection =
             acquiredVocabulary is { Count: > 0 } || acquiredGrammar is { Count: > 0 }
@@ -208,6 +224,9 @@ public sealed class StoryGenerator : IStoryGenerator
                (string.IsNullOrWhiteSpace(previousStorySummary)
                    ? ""
                    : "Story so far (last chapter summary):\n" + previousStorySummary + "\n\n") +
+               (string.IsNullOrWhiteSpace(previousStoryState)
+                   ? ""
+                   : "Story state so far (JSON):\n" + previousStoryState + "\n\n") +
                acquiredSection +
                "Approved notebook knowledge:\n" + knowledgeJson;
     }

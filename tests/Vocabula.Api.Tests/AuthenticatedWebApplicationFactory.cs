@@ -71,7 +71,8 @@ public sealed class AuthenticatedWebApplicationFactory : WebApplicationFactory<P
         [],
         "Hon säger hej.",
         [new NewWordDefinition("sade", "said")],
-        [new WordGloss("hej", "hello (word-level gloss)")]);
+        [new WordGloss("hej", "hello (word-level gloss)")],
+        new StoryState("Anna", "Stockholm", "Chapter 1."));
 
     /// <summary>
     /// When true, the fake Cognito deleter throws - used by tests proving
@@ -137,7 +138,7 @@ public sealed class AuthenticatedWebApplicationFactory : WebApplicationFactory<P
             // Fake AI services.
             services.Replace(ServiceDescriptor.Singleton<INotebookKnowledgeExtractor>(_extractor));
             services.Replace(ServiceDescriptor.Singleton<IStoryGenerator>(
-                new FakeStoryGenerator(() => StoryResult)));
+                new FakeStoryGenerator(() => StoryResult, state => ReceivedStoryStates.Add(state))));
 
             _cognitoDeleter.ThrowOnDelete = () => EnsureCognitoDeleterThrows;
             services.Replace(ServiceDescriptor.Singleton<ICognitoUserDeleter>(_cognitoDeleter));
@@ -214,7 +215,10 @@ public sealed class AuthenticatedWebApplicationFactory : WebApplicationFactory<P
         }
     }
 
-    private sealed class FakeStoryGenerator(Func<GeneratedStory> story) : IStoryGenerator
+    /// <summary>Every previousStoryState the fake generator was called with.</summary>
+    public List<string?> ReceivedStoryStates { get; } = [];
+
+    private sealed class FakeStoryGenerator(Func<GeneratedStory> story, Action<string?> recordState) : IStoryGenerator
     {
         public Task<GeneratedStory> GenerateAsync(
             NotebookKnowledge knowledge,
@@ -223,8 +227,10 @@ public sealed class AuthenticatedWebApplicationFactory : WebApplicationFactory<P
             IReadOnlyList<string>? acquiredVocabulary = null,
             IReadOnlyList<string>? acquiredGrammar = null,
             string? definitionLanguageName = null,
+            string? previousStoryState = null,
             CancellationToken cancellationToken = default)
         {
+            recordState(previousStoryState);
             return Task.FromResult(story());
         }
     }

@@ -2,7 +2,10 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Vocabula.Core.Models;
+using Vocabula.Infrastructure.Persistence;
 
 namespace Vocabula.Api.Tests;
 
@@ -194,6 +197,44 @@ public sealed class StoryFlowTests
         Assert.Equal(
             [("sade", "said", "ai")],
             second.Select(word => (word.Word, word.Definition!, word.Kind!)).ToArray());
+    }
+
+    [Fact]
+    public async Task Generate_FeedsBackAndPersistsStoryState()
+    {
+        using var factory = new AuthenticatedWebApplicationFactory();
+        using var client = factory.CreateClient();
+        factory.SeedUser(learningLanguage: "sv");
+
+        using var form = AuthenticatedWebApplicationFactory.NotebookForm(imageCount: 1);
+        var knowledge = await (await client.PostAsync("/api/knowledge/extract", form))
+            .Content.ReadFromJsonAsync<NotebookKnowledge>(JsonOptions);
+        Assert.NotNull(knowledge);
+
+        // Chapter 1: no previous story state exists yet.
+        using var first = await client.PostAsync(
+            "/api/stories/generate",
+            AuthenticatedWebApplicationFactory.KnowledgeJson(knowledge));
+        Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+
+        // Chapter 2: the state persisted after chapter 1 is fed back in.
+        using var second = await client.PostAsync(
+            "/api/stories/generate",
+            AuthenticatedWebApplicationFactory.KnowledgeJson(knowledge));
+        Assert.Equal(HttpStatusCode.OK, second.StatusCode);
+
+        Assert.Equal(2, factory.ReceivedStoryStates.Count);
+        Assert.Null(factory.ReceivedStoryStates[0]);
+        Assert.NotNull(factory.ReceivedStoryStates[1]);
+        Assert.Contains("Anna", factory.ReceivedStoryStates[1]);
+
+        // The returned state is persisted on the story row.
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<VocabulaDbContext>();
+        var story = await db.Stories.SingleAsync();
+        Assert.NotNull(story.StoryState);
+        Assert.Contains("Anna", story.StoryState);
+        Assert.Contains("plotSoFar", story.StoryState);
     }
 
     [Fact]
