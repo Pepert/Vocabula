@@ -115,6 +115,23 @@ public sealed class StoriesController : ControllerBase
                 .Select(g => g.Name)
                 .ToListAsync(cancellationToken);
 
+            // Words introduced by earlier chapters are already learned:
+            // whitelist them too, so the model cannot re-introduce them in a
+            // later chapter (the recap alone only covers the last chapter).
+            List<string> previousChapterWords = [];
+            if (storyEntity != null)
+            {
+                var storyChapterIds = await _dbContext.StoryChapters
+                    .Where(sc => sc.StoryId == storyEntity.Id)
+                    .Select(sc => sc.Id)
+                    .ToListAsync(cancellationToken);
+                previousChapterWords = await _dbContext.ChapterNewWords
+                    .Where(w => storyChapterIds.Contains(w.ChapterId))
+                    .Select(w => w.Word)
+                    .ToListAsync(cancellationToken);
+            }
+            var allAcquiredVocabulary = acquiredVocabulary.Concat(previousChapterWords).ToList();
+
             var generateStopwatch = Stopwatch.StartNew();
             var story = await _generator.GenerateAsync(
                 // The account's language wins over whatever the client
@@ -123,7 +140,7 @@ public sealed class StoriesController : ControllerBase
                 knowledge with { TargetLanguage = LearningLanguages.EnglishNameOf(user.LearningLanguage) ?? knowledge.TargetLanguage },
                 user.LearningLanguage,
                 storyEntity?.CurrentSummary,
-                acquiredVocabulary,
+                allAcquiredVocabulary,
                 acquiredGrammar,
                 LearningLanguages.EnglishNameOf(user.Language) ?? "English",
                 storyEntity?.StoryState,
@@ -282,9 +299,18 @@ public sealed class StoriesController : ControllerBase
 
             // Words extracted from the pages just uploaded belong to this
             // chapter's review section, whether or not the story used them
-            // (the app always extracts right before generating).
+            // (the app always extracts right before generating). Only items
+            // extracted since the previous chapter are assigned: words from
+            // older batches belong to those chapters and must not be
+            // backfilled into the new one.
+            var lastChapterAt = await _dbContext.StoryChapters
+                .Where(sc => sc.StoryId == storyEntity.Id)
+                .Select(sc => (DateTimeOffset?)sc.CreatedAt)
+                .MaxAsync(cancellationToken) ?? DateTimeOffset.MinValue;
             var unassignedItems = await _dbContext.VocabularyItems
-                .Where(item => item.LearningProfileId == learningProfile.Id && item.ChapterId == null)
+                .Where(item => item.LearningProfileId == learningProfile.Id
+                               && item.ChapterId == null
+                               && item.FirstSeenAt >= lastChapterAt)
                 .ToListAsync(cancellationToken);
             foreach (var item in unassignedItems)
             {

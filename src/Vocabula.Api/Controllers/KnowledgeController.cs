@@ -92,18 +92,25 @@ public sealed class KnowledgeController : ControllerBase
             .GroupBy(item => item.ChapterId)
             .ToDictionary(group => group.Key, group => group.ToList());
 
+        // A word appears once on the review page, in its earliest chapter:
+        // later chapters must not repeat words introduced earlier.
+        var seenGlobally = new HashSet<string>(StringComparer.Ordinal);
         var withWords = chapters
             .Select(c =>
             {
-                var words = c.Words.ToList();
-                var seen = new HashSet<string>(
-                    c.Words.Select(w => w.Word.ToLowerInvariant()),
-                    StringComparer.Ordinal);
+                var words = new List<VocabularyWordEntry>();
+                foreach (var word in c.Words)
+                {
+                    if (seenGlobally.Add(word.Word.ToLowerInvariant()))
+                    {
+                        words.Add(word);
+                    }
+                }
                 if (itemsByChapter.TryGetValue(c.Id, out var items))
                 {
                     foreach (var item in items.OrderBy(i => i.Term, StringComparer.Ordinal))
                     {
-                        if (seen.Add(item.Term.ToLowerInvariant()))
+                        if (seenGlobally.Add(item.Term.ToLowerInvariant()))
                         {
                             words.Add(new VocabularyWordEntry(item.Term, item.Translation, NewWordKinds.Extracted));
                         }

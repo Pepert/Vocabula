@@ -111,4 +111,64 @@ public sealed class VocabularyEndpointTests
         // item: listed once only.
         Assert.Single(chapter.Words, w => w.Word == "hej");
     }
+
+    [Fact]
+    public async Task GetVocabulary_Chapters_SplitWordsByBatch_AndNeverRepeatAcrossChapters()
+    {
+        using var factory = new AuthenticatedWebApplicationFactory();
+        using var client = factory.CreateClient();
+        factory.SeedUser(learningLanguage: "sv");
+
+        // Batch 1 teaches "hej"; chapter 1 uses it and introduces "sade".
+        using (var form = AuthenticatedWebApplicationFactory.NotebookForm(imageCount: 1))
+        {
+            Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/api/knowledge/extract", form)).StatusCode);
+        }
+        var knowledge1 = factory.ExtractorKnowledge;
+        using (var generate = await client.PostAsync(
+            "/api/stories/generate",
+            AuthenticatedWebApplicationFactory.KnowledgeJson(knowledge1)))
+        {
+            Assert.Equal(HttpStatusCode.OK, generate.StatusCode);
+        }
+
+        // Batch 2 teaches "tack". Chapter 2's story reuses "sade" (already
+        // introduced in chapter 1): it must not be re-introduced.
+        factory.ExtractorKnowledge = new Vocabula.Core.Models.NotebookKnowledge(
+            "Swedish",
+            "another notebook page",
+            [new Vocabula.Core.Models.VocabularyEntry("tack", "tack", "thank you", "interjection", "seen")],
+            [],
+            []);
+        using (var form = AuthenticatedWebApplicationFactory.NotebookForm(imageCount: 1))
+        {
+            Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/api/knowledge/extract", form)).StatusCode);
+        }
+        using (var generate = await client.PostAsync(
+            "/api/stories/generate",
+            AuthenticatedWebApplicationFactory.KnowledgeJson(factory.ExtractorKnowledge)))
+        {
+            Assert.Equal(HttpStatusCode.OK, generate.StatusCode);
+        }
+
+        using var response = await client.GetAsync("/api/knowledge/vocabulary");
+        var body = await response.Content.ReadFromJsonAsync<VocabularyReviewResponse>(JsonOptions);
+        Assert.NotNull(body);
+        Assert.Equal(2, body.Chapters.Count);
+
+        var chapter1 = body.Chapters[0];
+        var chapter2 = body.Chapters[1];
+
+        // Batch 1's word landed in chapter 1; batch 2's word in chapter 2.
+        Assert.Contains(chapter1.Words, w => w.Word == "hej");
+        Assert.Contains(chapter1.Words, w => w.Word == "sade" && w.Kind == "ai");
+        Assert.Contains(chapter2.Words, w => w.Word == "tack" && w.Kind == "extracted" && w.Definition == "thank you");
+
+        // No word repeats across chapters: "sade" (introduced in chapter 1)
+        // is not re-introduced in chapter 2, and "hej" stays in chapter 1.
+        Assert.DoesNotContain(chapter2.Words, w => w.Word == "sade");
+        Assert.DoesNotContain(chapter2.Words, w => w.Word == "hej");
+        var allWords = body.Chapters.SelectMany(c => c.Words).Select(w => w.Word.ToLowerInvariant()).ToList();
+        Assert.Equal(allWords.Count, allWords.Distinct().Count());
+    }
 }
