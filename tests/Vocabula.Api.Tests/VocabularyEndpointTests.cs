@@ -59,6 +59,8 @@ public sealed class VocabularyEndpointTests
         // appearing in the chapter for the first time (extracted/green).
         Assert.Contains(chapter.Words, w => w.Word == "sade" && w.Kind == "ai" && w.Definition == "said");
         Assert.Contains(chapter.Words, w => w.Word == "hej" && w.Kind == "extracted");
+        // The notebook page only taught "hej", which the story used: no extras.
+        Assert.Empty(chapter.ExtraWords);
     }
 
     [Fact]
@@ -103,13 +105,16 @@ public sealed class VocabularyEndpointTests
         var chapter = Assert.Single(body.Chapters);
 
         // "tack" never appears in the story, but was extracted from the
-        // pages that fed this chapter: it must be listed, green/extracted,
-        // with the notebook's own translation.
-        Assert.Contains(chapter.Words, w => w.Word == "tack" && w.Kind == "extracted" && w.Definition == "thank you");
+        // pages that fed this chapter: it goes to the foldable ExtraWords,
+        // green/extracted, with the notebook's own translation.
+        var extra = Assert.Single(chapter.ExtraWords);
+        Assert.Equal("tack", extra.Word);
+        Assert.Equal("extracted", extra.Kind);
+        Assert.Equal("thank you", extra.Definition);
         Assert.Contains(chapter.Words, w => w.Word == "sade" && w.Kind == "ai");
-        // "hej" appears both as a used notebook word and as an extracted
-        // item: listed once only.
+        // "hej" is a used notebook word: listed once, in Words only.
         Assert.Single(chapter.Words, w => w.Word == "hej");
+        Assert.DoesNotContain(chapter.ExtraWords, w => w.Word == "hej");
     }
 
     [Fact]
@@ -159,16 +164,21 @@ public sealed class VocabularyEndpointTests
         var chapter1 = body.Chapters[0];
         var chapter2 = body.Chapters[1];
 
-        // Batch 1's word landed in chapter 1; batch 2's word in chapter 2.
+        // Batch 1's word landed in chapter 1; batch 2's word in chapter 2's
+        // foldable extras (the chapter-2 story used no new words).
         Assert.Contains(chapter1.Words, w => w.Word == "hej");
         Assert.Contains(chapter1.Words, w => w.Word == "sade" && w.Kind == "ai");
-        Assert.Contains(chapter2.Words, w => w.Word == "tack" && w.Kind == "extracted" && w.Definition == "thank you");
+        Assert.Contains(chapter2.ExtraWords, w => w.Word == "tack" && w.Kind == "extracted" && w.Definition == "thank you");
 
         // No word repeats across chapters: "sade" (introduced in chapter 1)
         // is not re-introduced in chapter 2, and "hej" stays in chapter 1.
         Assert.DoesNotContain(chapter2.Words, w => w.Word == "sade");
         Assert.DoesNotContain(chapter2.Words, w => w.Word == "hej");
-        var allWords = body.Chapters.SelectMany(c => c.Words).Select(w => w.Word.ToLowerInvariant()).ToList();
+        Assert.DoesNotContain(chapter2.ExtraWords, w => w.Word == "hej");
+        var allWords = body.Chapters
+            .SelectMany(c => c.Words.Concat(c.ExtraWords))
+            .Select(w => w.Word.ToLowerInvariant())
+            .ToList();
         Assert.Equal(allWords.Count, allWords.Distinct().Count());
     }
 }
