@@ -7,6 +7,6 @@ namespace Vocabula.Api;
 /// </summary>
 public sealed class ImageUploadRequest
 {
-    /// <summary>Between 1 and 10 images.</summary>
+    /// <summary>Between 1 and 5 images.</summary>
     public IReadOnlyList<IFormFile> Images { get; set; } = [];
 }

@@ -268,6 +268,16 @@ public sealed class StoriesController : ControllerBase
                 });
             }
 
+            // A chapter with no highlighted words means the learner gets no
+            // tappable vocabulary from it: worth a warning even though the
+            // chapter itself is valid (all its words were known/function words).
+            if (position == 0)
+            {
+                _logger.LogWarning(
+                    "Chapter {ChapterNumber} for user {UserId} has no highlighted words",
+                    nextChapterNumber, userId);
+            }
+
             // Update story current summary
             storyEntity.CurrentSummary = summary;
 
