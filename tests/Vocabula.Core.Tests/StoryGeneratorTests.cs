@@ -33,10 +33,16 @@ public sealed class StoryGeneratorTests
         }
     }
 
+    // The first user message (a system message precedes it since the
+    // prompt review): prompt assertions always target it.
     private static string MessageContent(RecordingMistralClient client, int index = 0)
     {
         var document = JsonSerializer.SerializeToDocument(client.Requests[index]);
-        return document.RootElement.GetProperty("messages")[index].GetProperty("content").GetString()!;
+        return document.RootElement.GetProperty("messages")
+            .EnumerateArray()
+            .First(message => message.GetProperty("role").GetString() == "user")
+            .GetProperty("content")
+            .GetString()!;
     }
 
     private static GeneratedStory ValidStory(string title = "A morning in Stockholm") => new(
@@ -89,7 +95,7 @@ public sealed class StoryGeneratorTests
 
         var content = MessageContent(client);
 
-        Assert.Contains("Write a very short, simple beginner story", content);
+        Assert.Contains("Write the first chapter of a simple beginner story", content);
         Assert.DoesNotContain("Continue the following story", content);
         Assert.DoesNotContain("Story so far", content);
     }
@@ -106,6 +112,58 @@ public sealed class StoryGeneratorTests
         Assert.Equal("A morning in Stockholm", story.Title);
         Assert.Contains("Hej", story.Story);
         Assert.Equal("Hon säger hej.", story.Summary);
+    }
+
+    [Fact]
+    public async Task GenerateAsync_SendsSystemMessageWithWriterRole()
+    {
+        var client = new RecordingMistralClient();
+        client.Enqueue(ValidStory());
+        var generator = new StoryGenerator(client, "mistral-medium-latest");
+
+        await generator.GenerateAsync(Knowledge, "sv", cancellationToken: default);
+
+        var messages = JsonSerializer.SerializeToDocument(client.Requests[0])
+            .RootElement
+            .GetProperty("messages");
+        Assert.Equal("system", messages[0].GetProperty("role").GetString());
+        var system = messages[0].GetProperty("content").GetString()!;
+        Assert.Contains("story writer", system);
+        Assert.Contains("JSON schema", system);
+        Assert.Equal("user", messages[1].GetProperty("role").GetString());
+    }
+
+    [Fact]
+    public async Task GenerateAsync_PromptRequestsTwoToFiveParagraphs()
+    {
+        var client = new RecordingMistralClient();
+        client.Enqueue(ValidStory());
+        var generator = new StoryGenerator(client, "mistral-medium-latest");
+
+        await generator.GenerateAsync(Knowledge, "sv", cancellationToken: default);
+
+        var content = MessageContent(client);
+
+        Assert.Contains("2 to 5 paragraphs", content);
+        Assert.Contains("120 to 250 words", content);
+        Assert.Contains("blank line", content);
+        // Longer chapters must not come from padding.
+        Assert.Contains("never pad with repetition", content);
+    }
+
+    [Fact]
+    public async Task GenerateAsync_PromptRequiresGlossForEverySuppliedWordInStory()
+    {
+        var client = new RecordingMistralClient();
+        client.Enqueue(ValidStory());
+        var generator = new StoryGenerator(client, "mistral-medium-latest");
+
+        await generator.GenerateAsync(Knowledge, "sv", cancellationToken: default);
+
+        var content = MessageContent(client);
+
+        Assert.Contains("EVERY supplied-vocabulary word that appears in the story", content);
+        Assert.Contains("without a gloss is an error", content);
     }
 
     [Fact]
@@ -496,18 +554,23 @@ public sealed class StoryGeneratorTests
 
         // The retry request replays the first attempt as an assistant
         // message, then points at the exact words that broke the cap.
+        // (messages: system, user, assistant, user)
         Assert.Equal(2, client.Requests.Count);
         var retry = JsonSerializer.SerializeToDocument(client.Requests[1])
             .RootElement
             .GetProperty("messages");
-        Assert.Equal(3, retry.GetArrayLength());
-        Assert.Equal("assistant", retry[1].GetProperty("role").GetString());
-        Assert.Contains("Kapitel ett", retry[1].GetProperty("content").GetString());
+        Assert.Equal(4, retry.GetArrayLength());
+        Assert.Equal("system", retry[0].GetProperty("role").GetString());
+        Assert.Equal("assistant", retry[2].GetProperty("role").GetString());
+        Assert.Contains("Kapitel ett", retry[2].GetProperty("content").GetString());
 
-        var feedback = retry[2].GetProperty("content").GetString()!;
-        Assert.Equal("user", retry[2].GetProperty("role").GetString());
+        var feedback = retry[3].GetProperty("content").GetString()!;
+        Assert.Equal("user", retry[3].GetProperty("role").GetString());
         Assert.Contains("klockan", feedback);
         Assert.Contains("morgonen", feedback);
+        // Rewrites must not shrink the chapter into a few lines.
+        Assert.Contains("2 to 5 paragraphs", feedback);
+        Assert.Contains("do not shorten", feedback);
 
         Assert.Equal("Kapitel ett, bättre", story.Title);
         Assert.Equal(["sade"], story.PotentiallyNewLanguage);
