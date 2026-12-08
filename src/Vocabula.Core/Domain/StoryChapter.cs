@@ -7,6 +7,9 @@ public sealed class StoryChapter
     public int ChapterNumber { get; set; }
     public string? Title { get; set; }
     public string Content { get; set; } = null!;
+    /// <summary>Serialized <see cref="Models.ComicStrip"/> for comic chapters
+    /// (null for story chapters). Content holds the dialogue transcript.</summary>
+    public string? Comic { get; set; }
     public string? ResultingSummary { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
 

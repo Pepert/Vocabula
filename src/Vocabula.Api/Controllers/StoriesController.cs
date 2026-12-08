@@ -37,7 +37,7 @@ public sealed class StoriesController : ControllerBase
     }
 
     [HttpPost("generate")]
-    public async Task<ActionResult<GeneratedStory>> GenerateAsync(
+    public async Task<ActionResult<GenerateChapterResponse>> GenerateAsync(
         [FromBody] NotebookKnowledge knowledge,
         CancellationToken cancellationToken)
     {
@@ -133,19 +133,67 @@ public sealed class StoriesController : ControllerBase
             var allAcquiredVocabulary = acquiredVocabulary.Concat(previousChapterWords).ToList();
 
             var generateStopwatch = Stopwatch.StartNew();
-            var story = await _generator.GenerateAsync(
-                // The account's language wins over whatever the client
-                // sends: chapters are always written in the language the
-                // user is learning, with definitions in their UI language.
-                knowledge with { TargetLanguage = LearningLanguages.EnglishNameOf(user.LearningLanguage) ?? knowledge.TargetLanguage },
-                user.LearningLanguage,
-                storyEntity?.CurrentSummary,
-                allAcquiredVocabulary,
-                acquiredGrammar,
-                LearningLanguages.EnglishNameOf(user.Language) ?? "English",
-                storyEntity?.StoryState,
-                Domain.StoryGenres.Normalize(user.PreferredGenre),
-                cancellationToken);
+            // The account's language wins over whatever the client sends:
+            // chapters are always written in the language the user is
+            // learning, with definitions in their UI language. Format and
+            // genre come from the active learning profile (per language).
+            var knowledgeForModel = knowledge with { TargetLanguage = LearningLanguages.EnglishNameOf(user.LearningLanguage) ?? knowledge.TargetLanguage };
+            var definitionLanguage = LearningLanguages.EnglishNameOf(user.Language) ?? "English";
+            var genre = Domain.StoryGenres.Normalize(learningProfile.PreferredGenre);
+            var format = Domain.StoryFormats.Normalize(learningProfile.PreferredFormat);
+
+            GeneratedStory? story = null;
+            ComicStrip? comic = null;
+            string title;
+            string content;
+            string? comicJson = null;
+            string summary;
+            IReadOnlyList<NewWordDefinition> newWords;
+            IReadOnlyList<WordGloss> wordGlosses;
+            StoryState storyState;
+
+            if (format == "comic")
+            {
+                comic = await _generator.GenerateComicAsync(
+                    knowledgeForModel,
+                    user.LearningLanguage,
+                    storyEntity?.CurrentSummary,
+                    allAcquiredVocabulary,
+                    acquiredGrammar,
+                    definitionLanguage,
+                    storyEntity?.StoryState,
+                    genre,
+                    cancellationToken);
+                title = comic.Title;
+                // The chapter content is the dialogue transcript, so the
+                // word-highlighting logic works unchanged; the panel layout
+                // lives in the comic JSON.
+                content = string.Join("\n", comic.Panels.SelectMany(panel => panel.Lines.Select(line => line.Text)));
+                comicJson = JsonSerializer.Serialize(comic, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+                summary = comic.Summary;
+                newWords = comic.NewWords;
+                wordGlosses = comic.WordGlosses;
+                storyState = comic.StoryState;
+            }
+            else
+            {
+                story = await _generator.GenerateAsync(
+                    knowledgeForModel,
+                    user.LearningLanguage,
+                    storyEntity?.CurrentSummary,
+                    allAcquiredVocabulary,
+                    acquiredGrammar,
+                    definitionLanguage,
+                    storyEntity?.StoryState,
+                    genre,
+                    cancellationToken);
+                title = story.Title;
+                content = story.Story;
+                summary = story.Summary;
+                newWords = story.NewWords;
+                wordGlosses = story.WordGlosses;
+                storyState = story.StoryState;
+            }
 
             if (storyEntity == null)
             {
@@ -153,7 +201,7 @@ public sealed class StoriesController : ControllerBase
                 {
                     Id = Guid.NewGuid(),
                     LearningProfileId = learningProfile.Id,
-                    Title = story.Title,
+                    Title = title,
                     CurrentSummary = null
                 };
                 _dbContext.Stories.Add(storyEntity);
@@ -173,9 +221,9 @@ public sealed class StoriesController : ControllerBase
             // The model recaps the chapter in the summary field so the next
             // generation continues from a real recap; the truncation is only
             // a fallback if the model ever returns an empty summary.
-            var summary = !string.IsNullOrWhiteSpace(story.Summary)
-                ? story.Summary
-                : story.Story.Length > 200 ? story.Story[..200] + "..." : story.Story;
+            summary = !string.IsNullOrWhiteSpace(summary)
+                ? summary
+                : content.Length > 200 ? content[..200] + "..." : content;
 
             // Create chapter (the generated title is this chapter's own title;
             // the story-level title stays the one chosen for chapter 1)
@@ -184,8 +232,9 @@ public sealed class StoriesController : ControllerBase
                 Id = Guid.NewGuid(),
                 StoryId = storyEntity.Id,
                 ChapterNumber = nextChapterNumber,
-                Title = story.Title,
-                Content = story.Story,
+                Title = title,
+                Content = content,
+                Comic = comicJson,
                 ResultingSummary = summary,
                 CreatedAt = DateTimeOffset.UtcNow
             };
@@ -194,7 +243,7 @@ public sealed class StoriesController : ControllerBase
             // The words this chapter introduced (blue underline), for the
             // dotted-underline feature on the reading page.
             var position = 0;
-            foreach (var newWord in story.NewWords)
+            foreach (var newWord in newWords)
             {
                 _dbContext.ChapterNewWords.Add(new Domain.ChapterNewWord
                 {
@@ -251,15 +300,15 @@ public sealed class StoriesController : ControllerBase
             // Word-level glosses from the model beat phrase translations
             // ("bor" -> "live" rather than "I live in Solna").
             var glossByWord = new Dictionary<string, string>(StringComparer.Ordinal);
-            foreach (var gloss in story.WordGlosses)
+            foreach (var gloss in wordGlosses)
             {
                 glossByWord.TryAdd(gloss.Word.ToLowerInvariant(), gloss.Gloss);
             }
 
             var underlinedWords = new HashSet<string>(
-                story.NewWords.Select(entry => entry.Word.ToLowerInvariant()),
+                newWords.Select(entry => entry.Word.ToLowerInvariant()),
                 StringComparer.Ordinal);
-            foreach (var word in StoryWordChecker.Tokenize(story.Story).Distinct())
+            foreach (var word in StoryWordChecker.Tokenize(content).Distinct())
             {
                 // Nothing to show without a definition.
                 var definition = glossByWord.TryGetValue(word, out var gloss)
@@ -323,14 +372,14 @@ public sealed class StoriesController : ControllerBase
             // and plot consistent across chapters.
             storyEntity.CurrentSummary = summary;
             storyEntity.StoryState = JsonSerializer.Serialize(
-                story.StoryState,
+                storyState,
                 new JsonSerializerOptions(JsonSerializerDefaults.Web));
 
             await _dbContext.SaveChangesAsync(cancellationToken);
 
             // The chapter number lets the client redirect straight to the
             // new chapter instead of re-fetching the whole list.
-            return Ok(new GenerateChapterResponse(nextChapterNumber, story));
+            return Ok(new GenerateChapterResponse(nextChapterNumber, story, comic));
         }
         catch (HttpRequestException ex) when (ex.StatusCode != null && IsTransientError(ex.StatusCode.Value))
         {
@@ -404,6 +453,7 @@ public sealed class StoriesController : ControllerBase
                 c.StoryTitle,
                 c.Chapter.Title ?? c.StoryTitle,
                 c.Chapter.Content,
+                c.Chapter.Comic,
                 wordsByChapter.TryGetValue(c.Chapter.Id, out var newWords) ? newWords : [],
                 c.Chapter.CreatedAt))
             .ToList();
@@ -426,13 +476,14 @@ public sealed class StoriesController : ControllerBase
     }
 }
 
-public sealed record GenerateChapterResponse(int ChapterNumber, GeneratedStory Story);
+public sealed record GenerateChapterResponse(int ChapterNumber, GeneratedStory? Story, ComicStrip? Comic);
 
 public sealed record StoryChapterResponse(
     int ChapterNumber,
     string StoryTitle,
     string Title,
     string Content,
+    string? Comic,
     IReadOnlyList<NewWordDefinition> NewWords,
     DateTimeOffset CreatedAt);
 

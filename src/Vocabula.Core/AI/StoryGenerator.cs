@@ -54,6 +54,76 @@ public sealed class StoryGenerator : IStoryGenerator
         "  }\n" +
         "}";
 
+    private const string ComicSchema = "{\n" +
+        "  \"type\": \"object\",\n" +
+        "  \"additionalProperties\": false,\n" +
+        "  \"required\": [\"title\", \"panels\", \"potentiallyNewLanguage\", \"summary\", \"newWords\", \"wordGlosses\", \"storyState\"],\n" +
+        "  \"properties\": {\n" +
+        "    \"title\": { \"type\": \"string\" },\n" +
+        "    \"panels\": {\n" +
+        "      \"type\": \"array\",\n" +
+        "      \"minItems\": 4,\n" +
+        "      \"maxItems\": 6,\n" +
+        "      \"items\": {\n" +
+        "        \"type\": \"object\",\n" +
+        "        \"additionalProperties\": false,\n" +
+        "        \"required\": [\"scene\", \"lines\"],\n" +
+        "        \"properties\": {\n" +
+        "          \"scene\": { \"type\": \"string\" },\n" +
+        "          \"lines\": {\n" +
+        "            \"type\": \"array\",\n" +
+        "            \"items\": {\n" +
+        "              \"type\": \"object\",\n" +
+        "              \"additionalProperties\": false,\n" +
+        "              \"required\": [\"speaker\", \"text\"],\n" +
+        "              \"properties\": {\n" +
+        "                \"speaker\": { \"type\": \"string\" },\n" +
+        "                \"text\": { \"type\": \"string\" }\n" +
+        "              }\n" +
+        "            }\n" +
+        "          }\n" +
+        "        }\n" +
+        "      }\n" +
+        "    },\n" +
+        "    \"potentiallyNewLanguage\": { \"type\": \"array\", \"items\": { \"type\": \"string\" } },\n" +
+        "    \"summary\": { \"type\": \"string\" },\n" +
+        "    \"newWords\": {\n" +
+        "      \"type\": \"array\",\n" +
+        "      \"items\": {\n" +
+        "        \"type\": \"object\",\n" +
+        "        \"additionalProperties\": false,\n" +
+        "        \"required\": [\"word\", \"definition\"],\n" +
+        "        \"properties\": {\n" +
+        "          \"word\": { \"type\": \"string\" },\n" +
+        "          \"definition\": { \"type\": \"string\" }\n" +
+        "        }\n" +
+        "      }\n" +
+        "    },\n" +
+        "    \"wordGlosses\": {\n" +
+        "      \"type\": \"array\",\n" +
+        "      \"items\": {\n" +
+        "        \"type\": \"object\",\n" +
+        "        \"additionalProperties\": false,\n" +
+        "        \"required\": [\"word\", \"gloss\"],\n" +
+        "        \"properties\": {\n" +
+        "          \"word\": { \"type\": \"string\" },\n" +
+        "          \"gloss\": { \"type\": \"string\" }\n" +
+        "        }\n" +
+        "      }\n" +
+        "    },\n" +
+        "    \"storyState\": {\n" +
+        "      \"type\": \"object\",\n" +
+        "      \"additionalProperties\": false,\n" +
+        "      \"required\": [\"characters\", \"setting\", \"plotSoFar\"],\n" +
+        "      \"properties\": {\n" +
+        "        \"characters\": { \"type\": \"string\" },\n" +
+        "        \"setting\": { \"type\": \"string\" },\n" +
+        "        \"plotSoFar\": { \"type\": \"string\" }\n" +
+        "      }\n" +
+        "    }\n" +
+        "  }\n" +
+        "}";
+
     private const double Temperature = 0.4;
 
     // A system role anchors instruction-following better than a single
@@ -164,6 +234,138 @@ public sealed class StoryGenerator : IStoryGenerator
             messages.Add(new { role = "assistant", content = JsonSerializer.Serialize(story, JsonOptions) });
             messages.Add(new { role = "user", content = BuildRewriteFeedback(newWords) });
         }
+    }
+
+    public async Task<ComicStrip> GenerateComicAsync(
+        NotebookKnowledge knowledge,
+        string targetLanguageCode,
+        string? previousStorySummary = null,
+        IReadOnlyList<string>? acquiredVocabulary = null,
+        IReadOnlyList<string>? acquiredGrammar = null,
+        string? definitionLanguageName = null,
+        string? previousStoryState = null,
+        string? genre = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(knowledge);
+        ArgumentException.ThrowIfNullOrWhiteSpace(targetLanguageCode);
+
+        var definitionLanguage = string.IsNullOrWhiteSpace(definitionLanguageName)
+            ? "English"
+            : definitionLanguageName;
+
+        var knowledgeJson = JsonSerializer.Serialize(knowledge, JsonOptions);
+        var allowedTerms = CollectAllowedTerms(knowledge, acquiredVocabulary, acquiredGrammar, previousStorySummary);
+
+        var messages = new List<object>
+        {
+            new { role = "system", content = SystemMessage },
+            new { role = "user", content = BuildComicPrompt(knowledge, knowledgeJson, previousStorySummary, acquiredVocabulary, acquiredGrammar, definitionLanguage, previousStoryState, genre) }
+        };
+
+        var rewrites = 0;
+        ComicStrip comic;
+        while (true)
+        {
+            var request = new
+            {
+                model = _storyModel,
+                messages = messages.ToList(),
+                temperature = Temperature,
+                response_format = StructuredOutput("comic_strip", ComicSchema)
+            };
+
+            comic = await _mistralClient.SendAsync<ComicStrip>(request, JsonOptions, "v1/chat/completions", cancellationToken);
+
+            // The cap is verified on the dialogue transcript, exactly like
+            // the story text: LLMs cannot reliably count their own words.
+            var transcript = string.Join("\n", comic.Panels.SelectMany(panel => panel.Lines.Select(line => line.Text)));
+            var newWords = StoryWordChecker.FindNewWords(transcript, allowedTerms, targetLanguageCode);
+
+            if (newWords.Count <= StoryWordChecker.MaxNewWordsPerChapter || rewrites >= MaxRewrites)
+            {
+                var computed = new HashSet<string>(newWords, StringComparer.Ordinal);
+                var verified = comic.NewWords
+                    .Where(entry => computed.Contains(entry.Word.ToLowerInvariant()))
+                    .Select(entry => entry with { Kind = NewWordKinds.Ai })
+                    .ToList();
+
+                return comic with
+                {
+                    PotentiallyNewLanguage = newWords,
+                    NewWords = verified
+                };
+            }
+
+            rewrites++;
+            messages.Add(new { role = "assistant", content = JsonSerializer.Serialize(comic, JsonOptions) });
+            messages.Add(new { role = "user", content = BuildRewriteFeedback(newWords) });
+        }
+    }
+
+    private static string BuildComicPrompt(
+        NotebookKnowledge knowledge,
+        string knowledgeJson,
+        string? previousStorySummary,
+        IReadOnlyList<string>? acquiredVocabulary,
+        IReadOnlyList<string>? acquiredGrammar,
+        string definitionLanguage,
+        string? previousStoryState,
+        string? genre)
+    {
+        var continuationInstruction = string.IsNullOrWhiteSpace(previousStorySummary)
+            ? "Write the first chapter of a simple beginner COMIC STRIP in "
+            : "Continue the following story with its next chapter, as a comic strip, at the same simple beginner level, in ";
+
+        var constraints =
+            "STRICT CONSTRAINTS: " +
+            "1. Write at beginner level with short, simple sentences in the dialogue. " +
+            "2. COMIC FORMAT: 4 to 6 panels. Each panel has a scene (a short setting label, optionally starting with one emoji, " +
+            "in " + knowledge.TargetLanguage + ") and lines; each line is a speaker (a character name from the story state) and their spoken text. " +
+            "Every panel must move the story forward - never pad with repetition. " +
+            "3. Write the title of THIS chapter in " + knowledge.TargetLanguage + ", maximum 4 words, favouring words from the supplied vocabulary. " +
+            "4. Use ONLY the vocabulary and grammar supplied below, plus the basic function words needed to form sentences. " +
+            "5. You may use AT MOST 3 words that are not in the supplied lists across ALL panels; " +
+            "Count them before answering: if you find more than 3, rewrite with simpler wording instead of answering. " +
+            "List every such word in potentiallyNewLanguage. " +
+            "6. Do not claim an item was used unless it appears in a line. " +
+            "7. Write in the summary field 1 to 3 short sentences in " + knowledge.TargetLanguage + " " +
+            "at the learner's level, recapping what happened in this chapter, so the next chapter can continue the story. " +
+            "8. Never list proper nouns (people's names, place names) in newWords or potentiallyNewLanguage; " +
+            "reuse the same character names as the story state. " +
+            "Every word of a supplied multi-word entry counts as known. " +
+            "There are no unimportant words: every word of the dialogue that is not in the supplied lists and not a proper noun " +
+            "must appear in potentiallyNewLanguage and newWords, with no exception. " +
+            "Every entry in newWords is a content word that appears in a line and is not already known, " +
+            "with a short " + definitionLanguage + " definition a beginner can understand. " +
+            "9. In wordGlosses, give a short word-level " + definitionLanguage + " gloss for EVERY supplied-vocabulary word that appears in the dialogue. " +
+            "A supplied word that appears without a gloss is an error - always include it. " +
+            "The gloss is for the single word, never the notebook's full phrase translation. " +
+            "10. CONTINUITY: continue exactly from the story state below - same characters with the same traits, same setting, " +
+            "no contradictions with earlier chapters. If no story state is supplied (first chapter), create it from this chapter. " +
+            "Return the UPDATED storyState (characters, setting, plotSoFar including this chapter). " +
+            "11. GENRE: write this chapter in the " + StoryGenres.Normalize(genre) + " genre " +
+            "(adventure = an exciting quest, horror = suspenseful and a little scary, comedy = light and funny, " +
+            "romance = tender and warm). Keep the beginner level and every other constraint.\n\n";
+
+        var acquiredSection =
+            acquiredVocabulary is { Count: > 0 } || acquiredGrammar is { Count: > 0 }
+                ? "Vocabulary and grammar the learner has already acquired (reuse these first):\n" +
+                  string.Join(", ", acquiredVocabulary ?? []) +
+                  (acquiredGrammar is { Count: > 0 } ? "\nGrammar: " + string.Join(", ", acquiredGrammar) : "") +
+                  "\n\n"
+                : "";
+
+        return continuationInstruction + knowledge.TargetLanguage +
+               ".\n" + constraints +
+               (string.IsNullOrWhiteSpace(previousStorySummary)
+                   ? ""
+                   : "Story so far (last chapter summary):\n" + previousStorySummary + "\n\n") +
+               (string.IsNullOrWhiteSpace(previousStoryState)
+                   ? ""
+                   : "Story state so far (JSON):\n" + previousStoryState + "\n\n") +
+               acquiredSection +
+               "Approved notebook knowledge:\n" + knowledgeJson;
     }
 
     private static string BuildUserPrompt(

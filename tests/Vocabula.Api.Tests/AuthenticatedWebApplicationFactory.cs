@@ -138,7 +138,7 @@ public sealed class AuthenticatedWebApplicationFactory : WebApplicationFactory<P
             // Fake AI services.
             services.Replace(ServiceDescriptor.Singleton<INotebookKnowledgeExtractor>(_extractor));
             services.Replace(ServiceDescriptor.Singleton<IStoryGenerator>(
-                new FakeStoryGenerator(() => StoryResult, state => ReceivedStoryStates.Add(state), genre => ReceivedGenres.Add(genre))));
+                new FakeStoryGenerator(() => StoryResult, state => ReceivedStoryStates.Add(state), genre => ReceivedGenres.Add(genre), () => ComicResult)));
 
             _cognitoDeleter.ThrowOnDelete = () => EnsureCognitoDeleterThrows;
             services.Replace(ServiceDescriptor.Singleton<ICognitoUserDeleter>(_cognitoDeleter));
@@ -221,7 +221,24 @@ public sealed class AuthenticatedWebApplicationFactory : WebApplicationFactory<P
     /// <summary>Every genre the fake generator was called with.</summary>
     public List<string?> ReceivedGenres { get; } = [];
 
-    private sealed class FakeStoryGenerator(Func<GeneratedStory> story, Action<string?> recordState, Action<string?> recordGenre) : IStoryGenerator
+    /// <summary>Comic returned by the fake generator when the format is comic.</summary>
+    public ComicStrip ComicResult { get; set; } = new(
+        "Hej",
+        [
+            new ComicPanel("🏠 Köket", [new ComicLine("Sara", "Hej! sade hon.")]),
+            new ComicPanel("☕ Caféet", [new ComicLine("Jenny", "Hej!")]),
+        ],
+        ["sade"],
+        "Sara säger hej.",
+        [new NewWordDefinition("sade", "said")],
+        [new WordGloss("hej", "hello (word-level gloss)")],
+        new StoryState("Sara, Jenny", "Stockholm", "Chapter 1."));
+
+    private sealed class FakeStoryGenerator(
+        Func<GeneratedStory> story,
+        Action<string?> recordState,
+        Action<string?> recordGenre,
+        Func<ComicStrip> comic) : IStoryGenerator
     {
         public Task<GeneratedStory> GenerateAsync(
             NotebookKnowledge knowledge,
@@ -237,6 +254,22 @@ public sealed class AuthenticatedWebApplicationFactory : WebApplicationFactory<P
             recordState(previousStoryState);
             recordGenre(genre);
             return Task.FromResult(story());
+        }
+
+        public Task<ComicStrip> GenerateComicAsync(
+            NotebookKnowledge knowledge,
+            string targetLanguageCode,
+            string? previousStorySummary = null,
+            IReadOnlyList<string>? acquiredVocabulary = null,
+            IReadOnlyList<string>? acquiredGrammar = null,
+            string? definitionLanguageName = null,
+            string? previousStoryState = null,
+            string? genre = null,
+            CancellationToken cancellationToken = default)
+        {
+            recordState(previousStoryState);
+            recordGenre(genre);
+            return Task.FromResult(comic());
         }
     }
 

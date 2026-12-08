@@ -6,6 +6,12 @@ public sealed class LearningProfile
     public Guid UserId { get; set; }
     public string LanguageCode { get; set; } = null!;
     public DateTimeOffset CreatedAt { get; set; }
+    /// <summary>Preferred story genre (<see cref="StoryGenres"/>); null =
+    /// default (comedy). Per learning language.</summary>
+    public string? PreferredGenre { get; set; }
+    /// <summary>Preferred chapter format (<see cref="StoryFormats"/>); null =
+    /// default (story). Per learning language.</summary>
+    public string? PreferredFormat { get; set; }
 
     private AppUser _user = null!;
     public AppUser User

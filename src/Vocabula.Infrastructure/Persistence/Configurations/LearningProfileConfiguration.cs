@@ -28,6 +28,16 @@ public sealed class LearningProfileConfiguration : IEntityTypeConfiguration<Lear
             .HasColumnName("created_at")
             .IsRequired();
 
+        builder.Property(p => p.PreferredGenre)
+            .HasColumnName("preferred_genre")
+            .HasMaxLength(16)
+            .IsRequired(false);
+
+        builder.Property(p => p.PreferredFormat)
+            .HasColumnName("preferred_format")
+            .HasMaxLength(8)
+            .IsRequired(false);
+
         builder.HasIndex(p => new { p.UserId, p.LanguageCode })
             .HasDatabaseName("ix_learning_profiles_user_id_language_code")
             .IsUnique();

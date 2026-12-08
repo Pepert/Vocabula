@@ -20,11 +20,11 @@ public sealed class StoryGeneratorTests
 
     private sealed class RecordingMistralClient : IMistralClient
     {
-        private readonly Queue<GeneratedStory> _responses = new();
+        private readonly Queue<object> _responses = new();
 
         public List<object> Requests { get; } = [];
 
-        public void Enqueue(GeneratedStory response) => _responses.Enqueue(response);
+        public void Enqueue(object response) => _responses.Enqueue(response);
 
         public Task<T> SendAsync<T>(
             object request,
@@ -34,7 +34,7 @@ public sealed class StoryGeneratorTests
         {
             Requests.Add(request);
 
-            return Task.FromResult((T)(object)_responses.Dequeue());
+            return Task.FromResult((T)_responses.Dequeue());
         }
     }
 
@@ -240,6 +240,93 @@ public sealed class StoryGeneratorTests
         Assert.DoesNotContain("Story state so far", content);
         // First chapter: the model must create the state from the chapter.
         Assert.Contains("If no story state is supplied (first chapter), create it", content);
+    }
+
+    [Fact]
+    public async Task GenerateComicAsync_PromptAsksForFourToSixPanels_AndCarriesGenre()
+    {
+        var client = new RecordingMistralClient();
+        client.Enqueue(ComicSample());
+        var generator = new StoryGenerator(client, "mistral-medium-latest");
+
+        await generator.GenerateComicAsync(Knowledge, "sv", genre: "romance", cancellationToken: default);
+
+        var content = ComicMessageContent(client);
+        Assert.Contains("COMIC FORMAT: 4 to 6 panels", content);
+        Assert.Contains("in the romance genre", content);
+        Assert.Contains("beginner COMIC STRIP", content);
+    }
+
+    [Fact]
+    public async Task GenerateComicAsync_SchemaConstrainsPanelsToFourToSix()
+    {
+        var client = new RecordingMistralClient();
+        client.Enqueue(ComicSample());
+        var generator = new StoryGenerator(client, "mistral-medium-latest");
+
+        await generator.GenerateComicAsync(Knowledge, "sv", cancellationToken: default);
+
+        var schema = JsonSerializer.SerializeToDocument(client.Requests[0])
+            .RootElement
+            .GetProperty("response_format")
+            .GetProperty("json_schema")
+            .GetProperty("schema");
+
+        Assert.Contains("panels", schema.GetProperty("required")
+            .EnumerateArray()
+            .Select(required => required.GetString()));
+        var panels = schema.GetProperty("properties").GetProperty("panels");
+        Assert.Equal(4, panels.GetProperty("minItems").GetInt32());
+        Assert.Equal(6, panels.GetProperty("maxItems").GetInt32());
+        var panel = panels.GetProperty("items").GetProperty("properties");
+        Assert.Contains("scene", panel.EnumerateObject().Select(p => p.Name).ToArray());
+        Assert.Contains("lines", panel.EnumerateObject().Select(p => p.Name).ToArray());
+    }
+
+    [Fact]
+    public async Task GenerateComicAsync_VerifiesNewWordCapOnTheDialogueTranscript()
+    {
+        var client = new RecordingMistralClient();
+        // "klockan" is outside the "hej" vocabulary and not a function word:
+        // the comic passes the cap only if the transcript is what gets checked.
+        client.Enqueue(new ComicStrip(
+            "Kapitel",
+            [new ComicPanel("🏠", [new ComicLine("Anna", "Hej! klockan.")]),
+             new ComicPanel("☕", [new ComicLine("Erik", "Hej!")])],
+            ["klockan"],
+            "Anna säger hej.",
+            [new NewWordDefinition("klockan", "the clock")],
+            [],
+            SampleState));
+        var generator = new StoryGenerator(client, "mistral-medium-latest");
+
+        var comic = await generator.GenerateComicAsync(Knowledge, "sv", cancellationToken: default);
+
+        Assert.Equal(["klockan"], comic.PotentiallyNewLanguage);
+        var word = Assert.Single(comic.NewWords);
+        Assert.Equal("klockan", word.Word);
+        Assert.Equal("the clock", word.Definition);
+        Assert.Equal(NewWordKinds.Ai, word.Kind);
+    }
+
+    private static ComicStrip ComicSample() => new(
+        "Hej",
+        [new ComicPanel("🏠", [new ComicLine("Anna", "Hej!")])],
+        [],
+        "Anna säger hej.",
+        [],
+        [],
+        SampleState);
+
+    // The first user message (a system message precedes it): prompt assertions target it.
+    private static string ComicMessageContent(RecordingMistralClient client)
+    {
+        var document = JsonSerializer.SerializeToDocument(client.Requests[0]);
+        return document.RootElement.GetProperty("messages")
+            .EnumerateArray()
+            .First(message => message.GetProperty("role").GetString() == "user")
+            .GetProperty("content")
+            .GetString()!;
     }
 
     [Fact]

@@ -78,13 +78,27 @@ public sealed class UsersControllerTests
         Assert.Null(me.Language); // unchanged
     }
 
-    private sealed record MeStub(Guid UserId, string? Language, string? LearningLanguage, string? PreferredGenre);
+    private sealed record MeStub(Guid UserId, string? Language, string? LearningLanguage, string? PreferredGenre, string? PreferredFormat);
 
     private sealed record UpdateRequestStub(string? Language);
 
     private sealed record UpdateLearningLanguageRequestStub(string LearningLanguage);
 
     private sealed record UpdatePreferredGenreRequestStub(string? PreferredGenre);
+
+    private sealed record UpdatePreferredFormatRequestStub(string? PreferredFormat);
+
+    private static async Task<HttpClient> ClientWithActiveProfileAsync(AuthenticatedWebApplicationFactory factory)
+    {
+        var client = factory.CreateClient();
+        // Choosing the learning language creates the profile that carries
+        // the per-language preferences.
+        var response = await client.PatchAsJsonAsync(
+            "/api/users/me/learning-language",
+            new UpdateLearningLanguageRequestStub("sv"));
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        return client;
+    }
 
     [Fact]
     public async Task UpdateLearningLanguage_PersistsAndServesIt()
@@ -109,7 +123,8 @@ public sealed class UsersControllerTests
     public async Task UpdatePreferredGenre_PersistsAndServesIt()
     {
         using var factory = new AuthenticatedWebApplicationFactory();
-        using var client = factory.CreateClient();
+        factory.SeedUser();
+        using var client = await ClientWithActiveProfileAsync(factory);
 
         var updated = await client.PatchAsJsonAsync(
             "/api/users/me/genre",
@@ -127,7 +142,8 @@ public sealed class UsersControllerTests
     public async Task UpdatePreferredGenre_Null_ResetsToDefault()
     {
         using var factory = new AuthenticatedWebApplicationFactory();
-        using var client = factory.CreateClient();
+        factory.SeedUser();
+        using var client = await ClientWithActiveProfileAsync(factory);
 
         await client.PatchAsJsonAsync("/api/users/me/genre", new UpdatePreferredGenreRequestStub("romance"));
         var reset = await client.PatchAsJsonAsync("/api/users/me/genre", new UpdatePreferredGenreRequestStub(null));
@@ -143,7 +159,8 @@ public sealed class UsersControllerTests
     public async Task UpdatePreferredGenre_WithUnsupportedGenre_Returns400()
     {
         using var factory = new AuthenticatedWebApplicationFactory();
-        using var client = factory.CreateClient();
+        factory.SeedUser();
+        using var client = await ClientWithActiveProfileAsync(factory);
 
         var rejected = await client.PatchAsJsonAsync(
             "/api/users/me/genre",
@@ -155,6 +172,65 @@ public sealed class UsersControllerTests
             .Content.ReadFromJsonAsync<MeStub>(JsonOptions);
         Assert.NotNull(me);
         Assert.Null(me.PreferredGenre); // unchanged
+    }
+
+    [Fact]
+    public async Task UpdatePreferredFormat_PersistsOnTheActiveProfile_AndServesIt()
+    {
+        using var factory = new AuthenticatedWebApplicationFactory();
+        factory.SeedUser();
+        using var client = await ClientWithActiveProfileAsync(factory);
+
+        var updated = await client.PatchAsJsonAsync(
+            "/api/users/me/format",
+            new UpdatePreferredFormatRequestStub("comic"));
+        Assert.Equal(HttpStatusCode.OK, updated.StatusCode);
+
+        var me = await (await client.GetAsync("/api/users/me"))
+            .Content.ReadFromJsonAsync<MeStub>(JsonOptions);
+        Assert.NotNull(me);
+        Assert.Equal("comic", me.PreferredFormat);
+        Assert.Null(me.PreferredGenre); // genre untouched: separate preference
+    }
+
+    [Fact]
+    public async Task UpdatePreferredFormat_WithUnsupportedFormat_Returns400()
+    {
+        using var factory = new AuthenticatedWebApplicationFactory();
+        factory.SeedUser();
+        using var client = await ClientWithActiveProfileAsync(factory);
+
+        var rejected = await client.PatchAsJsonAsync(
+            "/api/users/me/format",
+            new UpdatePreferredFormatRequestStub("manga"));
+
+        Assert.Equal(HttpStatusCode.BadRequest, rejected.StatusCode);
+    }
+
+    [Fact]
+    public async Task Preferences_AreScopedToTheActiveLearningLanguage()
+    {
+        using var factory = new AuthenticatedWebApplicationFactory();
+        factory.SeedUser();
+        using var client = await ClientWithActiveProfileAsync(factory); // sv
+
+        await client.PatchAsJsonAsync("/api/users/me/genre", new UpdatePreferredGenreRequestStub("horror"));
+        await client.PatchAsJsonAsync("/api/users/me/format", new UpdatePreferredFormatRequestStub("comic"));
+
+        // Switch the active language: its profile has its own (default) prefs.
+        await client.PatchAsJsonAsync("/api/users/me/learning-language", new UpdateLearningLanguageRequestStub("es"));
+        var es = await (await client.GetAsync("/api/users/me")).Content.ReadFromJsonAsync<MeStub>(JsonOptions);
+        Assert.NotNull(es);
+        Assert.Equal("es", es.LearningLanguage);
+        Assert.Null(es.PreferredGenre);
+        Assert.Null(es.PreferredFormat);
+
+        // Switching back to sv shows sv's prefs again.
+        await client.PatchAsJsonAsync("/api/users/me/learning-language", new UpdateLearningLanguageRequestStub("sv"));
+        var sv = await (await client.GetAsync("/api/users/me")).Content.ReadFromJsonAsync<MeStub>(JsonOptions);
+        Assert.NotNull(sv);
+        Assert.Equal("horror", sv.PreferredGenre);
+        Assert.Equal("comic", sv.PreferredFormat);
     }
 
     [Fact]

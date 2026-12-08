@@ -13,9 +13,6 @@ public sealed class AppUser
     /// <summary>The language the user is learning ("en", "fr", "es", "sv");
     /// null = not chosen yet. Turns the active learning profile.</summary>
     public string? LearningLanguage { get; set; }
-    /// <summary>Preferred story genre (<see cref="StoryGenres"/>); null =
-    /// the default (comedy). Applied to every generated chapter.</summary>
-    public string? PreferredGenre { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
 
     private readonly List<LearningProfile> _learningProfiles = [];
