@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Vocabula.Core.Domain;
 using Vocabula.Core.Models;
 
 namespace Vocabula.Core.AI;
@@ -94,6 +95,7 @@ public sealed class StoryGenerator : IStoryGenerator
         IReadOnlyList<string>? acquiredGrammar = null,
         string? definitionLanguageName = null,
         string? previousStoryState = null,
+        string? genre = null,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(knowledge);
@@ -115,7 +117,7 @@ public sealed class StoryGenerator : IStoryGenerator
         var messages = new List<object>
         {
             new { role = "system", content = SystemMessage },
-            new { role = "user", content = BuildUserPrompt(knowledge, knowledgeJson, previousStorySummary, acquiredVocabulary, acquiredGrammar, definitionLanguage, previousStoryState) }
+            new { role = "user", content = BuildUserPrompt(knowledge, knowledgeJson, previousStorySummary, acquiredVocabulary, acquiredGrammar, definitionLanguage, previousStoryState, genre) }
         };
 
         var rewrites = 0;
@@ -171,7 +173,8 @@ public sealed class StoryGenerator : IStoryGenerator
         IReadOnlyList<string>? acquiredVocabulary,
         IReadOnlyList<string>? acquiredGrammar,
         string definitionLanguage,
-        string? previousStoryState)
+        string? previousStoryState,
+        string? genre)
     {
         var continuationInstruction = string.IsNullOrWhiteSpace(previousStorySummary)
             ? "Write the first chapter of a simple beginner story in "
@@ -209,7 +212,10 @@ public sealed class StoryGenerator : IStoryGenerator
             "12. CONTINUITY: continue exactly from the story state below — same characters with the same traits, " +
             "same setting, no contradictions with earlier chapters (a dog never becomes a human, nobody orders " +
             "a drink they cannot have). If no story state is supplied (first chapter), create it from this chapter. " +
-            "Return the UPDATED storyState (characters, setting, plotSoFar including this chapter) in the storyState field.\n\n";
+            "Return the UPDATED storyState (characters, setting, plotSoFar including this chapter) in the storyState field. " +
+            "13. GENRE: write this chapter in the " + StoryGenres.Normalize(genre) + " genre " +
+            "(adventure = an exciting quest, horror = suspenseful and a little scary, comedy = light and funny, " +
+            "romance = tender and warm). Keep the beginner level and every other constraint.\n\n";
 
         var acquiredSection =
             acquiredVocabulary is { Count: > 0 } || acquiredGrammar is { Count: > 0 }
