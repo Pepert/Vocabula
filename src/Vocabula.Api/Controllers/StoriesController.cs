@@ -20,19 +20,25 @@ namespace Vocabula.Api.Controllers;
 public sealed class StoriesController : ControllerBase
 {
     private readonly IStoryGenerator _generator;
+    private readonly IComicImageRenderer _comicImageRenderer;
     private readonly VocabulaDbContext _dbContext;
     private readonly ICurrentAppUser _currentAppUser;
+    private readonly IServiceScopeFactory _scopeFactory;
     private readonly ILogger<StoriesController> _logger;
 
     public StoriesController(
         IStoryGenerator generator,
+        IComicImageRenderer comicImageRenderer,
         VocabulaDbContext dbContext,
         ICurrentAppUser currentAppUser,
+        IServiceScopeFactory scopeFactory,
         ILogger<StoriesController> logger)
     {
         _generator = generator;
+        _comicImageRenderer = comicImageRenderer;
         _dbContext = dbContext;
         _currentAppUser = currentAppUser;
+        _scopeFactory = scopeFactory;
         _logger = logger;
     }
 
@@ -454,11 +460,166 @@ public sealed class StoriesController : ControllerBase
                 c.Chapter.Title ?? c.StoryTitle,
                 c.Chapter.Content,
                 c.Chapter.Comic,
+                c.Chapter.ComicImageStatus,
                 wordsByChapter.TryGetValue(c.Chapter.Id, out var newWords) ? newWords : [],
                 c.Chapter.CreatedAt))
             .ToList();
 
         return Ok(new StoryChaptersResponse(response));
+    }
+
+    /// <summary>
+    /// The drawn comic-strip panels of a chapter: 200 with a JSON array of
+    /// PNG data URLs in reading order once drawn, 202 while it is being
+    /// drawn (or not started yet), 404 when the chapter does not exist or
+    /// is not a comic.
+    /// </summary>
+    [HttpGet("chapters/{chapterNumber:int}/comic-image")]
+    public async Task<IActionResult> GetComicImageAsync(int chapterNumber, CancellationToken cancellationToken)
+    {
+        var chapter = await GetOwnedComicChapterAsync(chapterNumber, cancellationToken);
+        if (chapter == null)
+        {
+            return NotFound(new ProblemDetails
+            {
+                Title = "No comic chapter",
+                Detail = $"Chapter {chapterNumber} does not exist or is not a comic."
+            });
+        }
+
+        if (chapter.ComicImage != null)
+        {
+            var panels = JsonSerializer.Deserialize<List<string>>(chapter.ComicImage) ?? [];
+            return Ok(new { panels = panels.Select(png => $"data:image/png;base64,{png}").ToList() });
+        }
+
+        return StatusCode(202, new { status = chapter.ComicImageStatus ?? "not-started" });
+    }
+
+    /// <summary>
+    /// Starts rendering the chapter's comic-strip image in the background
+    /// (idempotent: a chapter already pending or ready is not re-rendered).
+    /// Image generation takes far longer than the load balancer's idle
+    /// timeout allows, so it never runs inside the request itself; the
+    /// client polls GET until it answers 200.
+    /// </summary>
+    [HttpPost("chapters/{chapterNumber:int}/comic-image")]
+    public async Task<IActionResult> StartComicImageAsync(int chapterNumber, CancellationToken cancellationToken)
+    {
+        var chapter = await GetOwnedComicChapterAsync(chapterNumber, cancellationToken);
+        if (chapter == null)
+        {
+            return NotFound(new ProblemDetails
+            {
+                Title = "No comic chapter",
+                Detail = $"Chapter {chapterNumber} does not exist or is not a comic."
+            });
+        }
+
+        if (chapter.ComicImage != null)
+        {
+            return StatusCode(202, new { status = Domain.ComicImageStatuses.Ready });
+        }
+
+        if (chapter.ComicImageStatus != Domain.ComicImageStatuses.Pending)
+        {
+            chapter.ComicImageStatus = Domain.ComicImageStatuses.Pending;
+            await _dbContext.SaveChangesAsync(cancellationToken);
+            StartBackgroundRender(chapter.Id);
+        }
+
+        return StatusCode(202, new { status = Domain.ComicImageStatuses.Pending });
+    }
+
+    /// <summary>Loads one of the current user's chapters, but only when it is
+    /// a comic chapter (null otherwise, which the endpoints answer 404).</summary>
+    private async Task<Domain.StoryChapter?> GetOwnedComicChapterAsync(int chapterNumber, CancellationToken cancellationToken)
+    {
+        var userId = await _currentAppUser.GetUserIdAsync();
+
+        var user = await _dbContext.AppUsers
+            .FirstOrDefaultAsync(u => u.Id == userId, cancellationToken);
+        if (user?.LearningLanguage == null)
+        {
+            return null;
+        }
+
+        return await (
+            from story in _dbContext.Stories
+            join profile in _dbContext.LearningProfiles on story.LearningProfileId equals profile.Id
+            join chapter in _dbContext.StoryChapters on story.Id equals chapter.StoryId
+            where profile.UserId == userId
+                  && profile.LanguageCode == user.LearningLanguage
+                  && chapter.ChapterNumber == chapterNumber
+                  && chapter.Comic != null
+            select chapter
+        ).FirstOrDefaultAsync(cancellationToken);
+    }
+
+    private void StartBackgroundRender(Guid chapterId)
+    {
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                using var scope = _scopeFactory.CreateScope();
+                var db = scope.ServiceProvider.GetRequiredService<VocabulaDbContext>();
+
+                var chapter = await db.StoryChapters
+                    .FirstOrDefaultAsync(c => c.Id == chapterId);
+                if (chapter?.Comic == null)
+                {
+                    return;
+                }
+
+                var comic = JsonSerializer.Deserialize<ComicStrip>(
+                    chapter.Comic, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+                if (comic == null)
+                {
+                    throw new InvalidOperationException("Stored comic JSON could not be parsed.");
+                }
+
+                var storyInfo = await (
+                    from story in db.Stories
+                    join profile in db.LearningProfiles on story.LearningProfileId equals profile.Id
+                    where story.Id == chapter.StoryId
+                    select new { profile.LanguageCode, profile.PreferredGenre }
+                ).FirstOrDefaultAsync();
+
+                var panels = await _comicImageRenderer.RenderPanelsAsync(
+                    comic,
+                    LearningLanguages.EnglishNameOf(storyInfo?.LanguageCode) ?? "the learned language",
+                    storyInfo?.PreferredGenre);
+
+                chapter.ComicImage = JsonSerializer.Serialize(
+                    panels.Select(Convert.ToBase64String).ToList(),
+                    new JsonSerializerOptions(JsonSerializerDefaults.Web));
+                chapter.ComicImageStatus = Domain.ComicImageStatuses.Ready;
+                await db.SaveChangesAsync();
+                _logger.LogInformation(
+                    "Comic strip rendered for chapter {ChapterId} ({Panels} panels, {Bytes} bytes)",
+                    chapterId, panels.Count, panels.Sum(p => p.Length));
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Comic strip rendering failed for chapter {ChapterId}", chapterId);
+                try
+                {
+                    using var scope = _scopeFactory.CreateScope();
+                    var db = scope.ServiceProvider.GetRequiredService<VocabulaDbContext>();
+                    var chapter = await db.StoryChapters.FirstOrDefaultAsync(c => c.Id == chapterId);
+                    if (chapter != null)
+                    {
+                        chapter.ComicImageStatus = Domain.ComicImageStatuses.Failed;
+                        await db.SaveChangesAsync();
+                    }
+                }
+                catch (Exception saveEx)
+                {
+                    _logger.LogError(saveEx, "Could not mark comic image of chapter {ChapterId} as failed", chapterId);
+                }
+            }
+        });
     }
 
     private static bool IsTransientError(HttpStatusCode? statusCode)
@@ -484,6 +645,7 @@ public sealed record StoryChapterResponse(
     string Title,
     string Content,
     string? Comic,
+    string? ComicImageStatus,
     IReadOnlyList<NewWordDefinition> NewWords,
     DateTimeOffset CreatedAt);
 

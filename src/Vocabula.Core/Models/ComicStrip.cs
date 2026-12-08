@@ -1,9 +1,10 @@
 namespace Vocabula.Core.Models;
 
 /// <summary>
-/// A comic-strip chapter: 4-6 panels rendered natively by the app. The
-/// dialogue carries the learning content (same constraints as story text);
-/// <c>scene</c> is a short setting label that may start with an emoji.
+/// A comic-strip chapter: 4-6 panels whose dialogue carries the learning
+/// content (same constraints as story text). The strip is drawn as a real
+/// image server-side from this script; <c>scene</c> is a short setting
+/// label that may start with an emoji.
 /// </summary>
 public sealed record ComicStrip(
     string Title,

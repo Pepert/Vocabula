@@ -65,6 +65,26 @@ builder.Services.AddSingleton<IStoryGenerator>(_ =>
         _.GetRequiredService<IMistralClient>(),
         "mistral-medium-latest"));
 
+// Comic strips are drawn as real images via Mistral's image_generation tool
+// (agents + conversations API). Rendering runs in the background and is not
+// bound by the load balancer's idle timeout, so its per-attempt timeout can
+// be much higher than the chat client's.
+builder.Services.AddSingleton<IComicImageRenderer>(_ =>
+{
+    var apiKey = Environment.GetEnvironmentVariable("MISTRAL_API_KEY");
+    if (string.IsNullOrWhiteSpace(apiKey))
+    {
+        throw new InvalidOperationException(
+            "MISTRAL_API_KEY environment variable is required but not set.");
+    }
+
+    return new ComicImageRenderer(
+        new HttpClient { BaseAddress = new Uri("https://api.mistral.ai/"), Timeout = TimeSpan.FromSeconds(90) },
+        apiKey,
+        "mistral-medium-latest",
+        _.GetRequiredService<ILogger<ComicImageRenderer>>());
+});
+
 builder.Services.AddDbContext<VocabulaDbContext>(options =>
     options.UseNpgsql(builder.Configuration.GetConnectionString("VocabulaDb")));
 

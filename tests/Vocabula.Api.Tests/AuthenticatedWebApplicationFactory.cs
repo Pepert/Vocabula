@@ -139,6 +139,7 @@ public sealed class AuthenticatedWebApplicationFactory : WebApplicationFactory<P
             services.Replace(ServiceDescriptor.Singleton<INotebookKnowledgeExtractor>(_extractor));
             services.Replace(ServiceDescriptor.Singleton<IStoryGenerator>(
                 new FakeStoryGenerator(() => StoryResult, state => ReceivedStoryStates.Add(state), genre => ReceivedGenres.Add(genre), () => ComicResult)));
+            services.Replace(ServiceDescriptor.Singleton<IComicImageRenderer>(new FakeComicImageRenderer()));
 
             _cognitoDeleter.ThrowOnDelete = () => EnsureCognitoDeleterThrows;
             services.Replace(ServiceDescriptor.Singleton<ICognitoUserDeleter>(_cognitoDeleter));
@@ -272,6 +273,21 @@ public sealed class AuthenticatedWebApplicationFactory : WebApplicationFactory<P
             return Task.FromResult(comic());
         }
     }
+
+    /// <summary>Fake comic-strip renderer: returns fixed 1x1 PNG panels.</summary>
+    private sealed class FakeComicImageRenderer : IComicImageRenderer
+    {
+        public Task<IReadOnlyList<byte[]>> RenderPanelsAsync(
+            ComicStrip comic,
+            string targetLanguage,
+            string? genre,
+            CancellationToken cancellationToken = default)
+            => Task.FromResult<IReadOnlyList<byte[]>>([ComicPngBytes, ComicPngBytes]);
+    }
+
+    /// <summary>1x1 white PNG the fake renderer "draws"; tests assert the served bytes equal this.</summary>
+    public static readonly byte[] ComicPngBytes = Convert.FromBase64String(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==");
 
     /// <summary>
     /// Records every subject it is asked to delete, and can be made to

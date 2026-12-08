@@ -270,6 +270,15 @@ namespace Vocabula.Infrastructure.Persistence.Migrations
                         .HasColumnType("text")
                         .HasColumnName("comic");
 
+                    b.Property<string>("ComicImage")
+                        .HasColumnType("text")
+                        .HasColumnName("comic_image");
+
+                    b.Property<string>("ComicImageStatus")
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasColumnName("comic_image_status");
+
                     b.Property<string>("Content")
                         .IsRequired()
                         .HasColumnType("text")
