@@ -10,14 +10,6 @@ namespace Vocabula.Infrastructure.Persistence.Migrations
         /// <inheritdoc />
         protected override void Up(MigrationBuilder migrationBuilder)
         {
-            // Move the user-level genre preference onto each learning
-            // profile (per-language from now on), then drop the old column.
-            migrationBuilder.Sql(
-                "UPDATE learning_profiles lp SET preferred_genre = u.preferred_genre FROM app_users u WHERE lp.user_id = u.id AND u.preferred_genre IS NOT NULL");
-
-            migrationBuilder.DropColumn(
-                name: "preferred_genre",
-                table: "app_users");
 
             migrationBuilder.AddColumn<string>(
                 name: "comic",
@@ -38,6 +30,15 @@ namespace Vocabula.Infrastructure.Persistence.Migrations
                 type: "character varying(16)",
                 maxLength: 16,
                 nullable: true);
+
+            // Move the user-level genre preference onto each learning
+            // profile (per-language from now on), then drop the old column.
+            migrationBuilder.Sql(
+                "UPDATE learning_profiles lp SET preferred_genre = u.preferred_genre FROM app_users u WHERE lp.user_id = u.id AND u.preferred_genre IS NOT NULL");
+
+            migrationBuilder.DropColumn(
+                name: "preferred_genre",
+                table: "app_users");
         }
 
         /// <inheritdoc />
