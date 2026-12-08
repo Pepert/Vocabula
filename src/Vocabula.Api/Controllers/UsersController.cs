@@ -175,7 +175,17 @@ public sealed class UsersController : ControllerBase
 
         // Deleting the identity first guarantees that a failure halfway
         // leaves "cannot sign in, data intact" (retryable), never the
-        // reverse state where data is gone but sign-in still works.
+        // reverse state where data is gone but sign-in still works. Without
+        // an external subject there is no identity to delete, so deleting
+        // the data would create exactly that bad state: refuse instead.
+        if (user.ExternalSubject is null)
+        {
+            return Problem(
+                title: "Account has no external identity",
+                detail: "This account is not linked to a sign-in identity, so it cannot be deleted safely.",
+                statusCode: 400);
+        }
+
         try
         {
             await _cognitoUserDeleter.DeleteAsync(user.ExternalSubject, cancellationToken);
