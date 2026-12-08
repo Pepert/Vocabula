@@ -138,7 +138,7 @@ public sealed class AuthenticatedWebApplicationFactory : WebApplicationFactory<P
             // Fake AI services.
             services.Replace(ServiceDescriptor.Singleton<INotebookKnowledgeExtractor>(_extractor));
             services.Replace(ServiceDescriptor.Singleton<IStoryGenerator>(
-                new FakeStoryGenerator(() => StoryResult, state => ReceivedStoryStates.Add(state))));
+                new FakeStoryGenerator(() => StoryResult, state => ReceivedStoryStates.Add(state), genre => ReceivedGenres.Add(genre))));
 
             _cognitoDeleter.ThrowOnDelete = () => EnsureCognitoDeleterThrows;
             services.Replace(ServiceDescriptor.Singleton<ICognitoUserDeleter>(_cognitoDeleter));
@@ -218,7 +218,10 @@ public sealed class AuthenticatedWebApplicationFactory : WebApplicationFactory<P
     /// <summary>Every previousStoryState the fake generator was called with.</summary>
     public List<string?> ReceivedStoryStates { get; } = [];
 
-    private sealed class FakeStoryGenerator(Func<GeneratedStory> story, Action<string?> recordState) : IStoryGenerator
+    /// <summary>Every genre the fake generator was called with.</summary>
+    public List<string?> ReceivedGenres { get; } = [];
+
+    private sealed class FakeStoryGenerator(Func<GeneratedStory> story, Action<string?> recordState, Action<string?> recordGenre) : IStoryGenerator
     {
         public Task<GeneratedStory> GenerateAsync(
             NotebookKnowledge knowledge,
@@ -228,9 +231,11 @@ public sealed class AuthenticatedWebApplicationFactory : WebApplicationFactory<P
             IReadOnlyList<string>? acquiredGrammar = null,
             string? definitionLanguageName = null,
             string? previousStoryState = null,
+            string? genre = null,
             CancellationToken cancellationToken = default)
         {
             recordState(previousStoryState);
+            recordGenre(genre);
             return Task.FromResult(story());
         }
     }

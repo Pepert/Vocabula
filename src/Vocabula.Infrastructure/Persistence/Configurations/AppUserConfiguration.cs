@@ -45,6 +45,11 @@ public sealed class AppUserConfiguration : IEntityTypeConfiguration<AppUser>
             .HasMaxLength(5)
             .IsRequired(false);
 
+        builder.Property(u => u.PreferredGenre)
+            .HasColumnName("preferred_genre")
+            .HasMaxLength(16)
+            .IsRequired(false);
+
         builder.Property(u => u.CreatedAt)
             .HasColumnName("created_at")
             .IsRequired();

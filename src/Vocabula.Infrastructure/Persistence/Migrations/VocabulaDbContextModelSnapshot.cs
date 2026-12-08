@@ -63,6 +63,11 @@ namespace Vocabula.Infrastructure.Persistence.Migrations
                         .HasColumnType("character varying(320)")
                         .HasColumnName("normalized_email");
 
+                    b.Property<string>("PreferredGenre")
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasColumnName("preferred_genre");
+
                     b.HasKey("Id");
 
                     b.HasIndex("NormalizedEmail")

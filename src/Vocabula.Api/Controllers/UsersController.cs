@@ -36,7 +36,7 @@ public sealed class UsersController : ControllerBase
         var user = await GetUserAsync(cancellationToken);
 
         var userId = await _currentAppUser.GetUserIdAsync();
-        return Ok(new CurrentUserResponse(userId, user?.Language, user?.LearningLanguage));
+        return Ok(new CurrentUserResponse(userId, user?.Language, user?.LearningLanguage, user?.PreferredGenre));
     }
 
     /// <summary>
@@ -73,7 +73,45 @@ public sealed class UsersController : ControllerBase
         await _dbContext.SaveChangesAsync(cancellationToken);
 
         var userId = await _currentAppUser.GetUserIdAsync();
-        return Ok(new CurrentUserResponse(userId, user.Language, user.LearningLanguage));
+        return Ok(new CurrentUserResponse(userId, user.Language, user.LearningLanguage, user.PreferredGenre));
+    }
+
+    /// <summary>
+    /// Sets the preferred story genre (adventure, horror, comedy, romance).
+    /// Applies to every chapter generated from now on; null resets to the
+    /// default (comedy).
+    /// </summary>
+    [HttpPatch("me/genre")]
+    public async Task<ActionResult<CurrentUserResponse>> UpdatePreferredGenreAsync(
+        [FromBody] UpdatePreferredGenreRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (request.PreferredGenre is not null && !StoryGenres.IsValid(request.PreferredGenre))
+        {
+            return BadRequest(new ProblemDetails
+            {
+                Title = "Unsupported genre",
+                Detail = $"PreferredGenre must be one of: {string.Join(", ", StoryGenres.All)}.",
+                Status = 400
+            });
+        }
+
+        var user = await GetUserAsync(cancellationToken);
+        if (user == null)
+        {
+            return NotFound(new ProblemDetails
+            {
+                Title = "User not found",
+                Detail = "The authenticated user has no account record yet.",
+                Status = 404
+            });
+        }
+
+        user.PreferredGenre = request.PreferredGenre;
+        await _dbContext.SaveChangesAsync(cancellationToken);
+
+        var userId = await _currentAppUser.GetUserIdAsync();
+        return Ok(new CurrentUserResponse(userId, user.Language, user.LearningLanguage, user.PreferredGenre));
     }
 
     /// <summary>
@@ -112,7 +150,7 @@ public sealed class UsersController : ControllerBase
         await _dbContext.SaveChangesAsync(cancellationToken);
 
         var userId = await _currentAppUser.GetUserIdAsync();
-        return Ok(new CurrentUserResponse(userId, user.Language, user.LearningLanguage));
+        return Ok(new CurrentUserResponse(userId, user.Language, user.LearningLanguage, user.PreferredGenre));
     }
 
     /// <summary>
@@ -164,8 +202,10 @@ public sealed class UsersController : ControllerBase
     }
 }
 
-public sealed record CurrentUserResponse(Guid UserId, string? Language, string? LearningLanguage);
+public sealed record CurrentUserResponse(Guid UserId, string? Language, string? LearningLanguage, string? PreferredGenre);
 
 public sealed record UpdateCurrentUserRequest(string? Language);
 
 public sealed record UpdateLearningLanguageRequest(string LearningLanguage);
+
+public sealed record UpdatePreferredGenreRequest(string? PreferredGenre);

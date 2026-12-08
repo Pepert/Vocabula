@@ -200,6 +200,42 @@ public sealed class StoryFlowTests
     }
 
     [Fact]
+    public async Task Generate_PassesPreferredGenre_ToTheGenerator_DefaultingToComedy()
+    {
+        using var factory = new AuthenticatedWebApplicationFactory();
+        using var client = factory.CreateClient();
+        factory.SeedUser(learningLanguage: "sv");
+
+        using var form = AuthenticatedWebApplicationFactory.NotebookForm(imageCount: 1);
+        var knowledge = await (await client.PostAsync("/api/knowledge/extract", form))
+            .Content.ReadFromJsonAsync<NotebookKnowledge>(JsonOptions);
+        Assert.NotNull(knowledge);
+
+        // No genre chosen: the generator receives the default (comedy).
+        using (var generate = await client.PostAsync(
+            "/api/stories/generate",
+            AuthenticatedWebApplicationFactory.KnowledgeJson(knowledge!)))
+        {
+            Assert.Equal(HttpStatusCode.OK, generate.StatusCode);
+        }
+        Assert.Equal(["comedy"], factory.ReceivedGenres);
+
+        // After picking a genre, the next chapter is generated with it.
+        using var patch = await client.PatchAsJsonAsync(
+            "/api/users/me/genre",
+            new { preferredGenre = "adventure" });
+        Assert.Equal(HttpStatusCode.OK, patch.StatusCode);
+
+        using (var generate = await client.PostAsync(
+            "/api/stories/generate",
+            AuthenticatedWebApplicationFactory.KnowledgeJson(knowledge!)))
+        {
+            Assert.Equal(HttpStatusCode.OK, generate.StatusCode);
+        }
+        Assert.Equal(["comedy", "adventure"], factory.ReceivedGenres);
+    }
+
+    [Fact]
     public async Task Generate_FeedsBackAndPersistsStoryState()
     {
         using var factory = new AuthenticatedWebApplicationFactory();

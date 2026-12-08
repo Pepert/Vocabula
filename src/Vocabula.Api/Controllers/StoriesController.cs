@@ -144,6 +144,7 @@ public sealed class StoriesController : ControllerBase
                 acquiredGrammar,
                 LearningLanguages.EnglishNameOf(user.Language) ?? "English",
                 storyEntity?.StoryState,
+                Domain.StoryGenres.Normalize(user.PreferredGenre),
                 cancellationToken);
 
             if (storyEntity == null)

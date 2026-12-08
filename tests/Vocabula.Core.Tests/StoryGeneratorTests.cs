@@ -243,6 +243,31 @@ public sealed class StoryGeneratorTests
     }
 
     [Fact]
+    public async Task GenerateAsync_PromptIncludesGenreConstraint()
+    {
+        var client = new RecordingMistralClient();
+        client.Enqueue(ValidStory());
+        var generator = new StoryGenerator(client, "mistral-medium-latest");
+
+        await generator.GenerateAsync(Knowledge, "sv", genre: "horror", cancellationToken: default);
+
+        var content = MessageContent(client);
+        Assert.Contains("GENRE: write this chapter in the horror genre", content);
+    }
+
+    [Fact]
+    public async Task GenerateAsync_WithoutGenre_DefaultsToComedy()
+    {
+        var client = new RecordingMistralClient();
+        client.Enqueue(ValidStory());
+        var generator = new StoryGenerator(client, "mistral-medium-latest");
+
+        await generator.GenerateAsync(Knowledge, "sv", cancellationToken: default);
+
+        Assert.Contains("in the comedy genre", MessageContent(client));
+    }
+
+    [Fact]
     public async Task GenerateAsync_PromptLimitsNewVocabularyToThree()
     {
         var client = new RecordingMistralClient();
