@@ -490,7 +490,16 @@ public sealed class StoriesController : ControllerBase
         if (chapter.ComicImage != null)
         {
             var panels = JsonSerializer.Deserialize<List<string>>(chapter.ComicImage) ?? [];
-            return Ok(new { panels = panels.Select(png => $"data:image/png;base64,{png}").ToList() });
+            return Ok(new
+            {
+                panels = panels.Select(panel =>
+                {
+                    // Mistral serves JPEG or PNG depending on the run: sniff the magic bytes.
+                    var bytes = Convert.FromBase64String(panel);
+                    var mime = bytes.Length > 1 && bytes[0] == 0x89 ? "image/png" : "image/jpeg";
+                    return $"data:{mime};base64,{panel}";
+                }).ToList()
+            });
         }
 
         return StatusCode(202, new { status = chapter.ComicImageStatus ?? "not-started" });

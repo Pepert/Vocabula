@@ -28,35 +28,46 @@ public sealed class ComicImageRendererTests
         {
             BaseAddress = new Uri("https://api.mistral.ai/")
         };
-        var renderer = new ComicImageRenderer(httpClient, "test-key", "mistral-medium-latest");
+        var renderer = new ComicImageRenderer(httpClient, "test-key", "mistral-medium-latest", publicHttpClient: httpClient);
 
         var panels = await renderer.RenderPanelsAsync(SampleComic(4), "Swedish", "comedy");
 
-        // One PNG per panel, in reading order, each a valid PNG.
+        // One image per panel, in reading order, each a valid image.
         Assert.Equal(4, panels.Count);
-        Assert.All(panels, png =>
-        {
-            Assert.True(png.Length > 8);
-            Assert.Equal(new byte[] { 0x89, (byte)'P', (byte)'N', (byte)'G' }, png.Take(4).ToArray());
-        });
+        Assert.All(panels, image => Assert.True(image.Length > 8));
 
-        // One agent created and reused, one conversation per panel, one
-        // file download per panel.
-        Assert.Equal(1, handler.Count("POST", "v1/agents"));
+        // One conversation per panel, one image download per panel, and no
+        // agent creation (not available on every organization).
+        Assert.Equal(0, handler.Count("POST", "v1/agents"));
         Assert.Equal(4, handler.Count("POST", "v1/conversations"));
-        Assert.Equal(4, handler.Count("GET", "v1/files/"));
+        Assert.Equal(4, handler.Count("GET", "panel-"));
 
-        // The agent carries the image_generation tool.
-        var agentBody = handler.Bodies.Single(b => b.Path == "v1/agents");
-        Assert.Contains("image_generation", agentBody.Body);
-
-        // Every panel prompt carries its exact dialogue and the language.
+        // Every conversation carries the image_generation tool, the model,
+        // the exact dialogue and the language.
         var conversationBodies = handler.Bodies.Where(b => b.Path == "v1/conversations").ToList();
         Assert.Equal(4, conversationBodies.Count);
+        Assert.All(conversationBodies, b => Assert.Contains("image_generation", b.Body));
+        Assert.All(conversationBodies, b => Assert.Contains("mistral-medium-latest", b.Body));
         Assert.All(conversationBodies, b => Assert.Contains("Swedish", b.Body));
         Assert.Contains("Rad 1: vad heter du?", conversationBodies[0].Body);
         Assert.Contains("Rad 4: vad heter du?", conversationBodies[3].Body);
         Assert.All(conversationBodies, b => Assert.Contains("EXACTLY", b.Body));
+    }
+
+    [Fact]
+    public async Task RenderPanelsAsync_ToolFileChunkForm_DownloadsViaFilesApi()
+    {
+        var handler = new RoutingHandler { UseToolFileChunks = true };
+        using var httpClient = new HttpClient(handler)
+        {
+            BaseAddress = new Uri("https://api.mistral.ai/")
+        };
+        var renderer = new ComicImageRenderer(httpClient, "test-key", "mistral-medium-latest", publicHttpClient: httpClient);
+
+        var panels = await renderer.RenderPanelsAsync(SampleComic(2), "Swedish", null);
+
+        Assert.Equal(2, panels.Count);
+        Assert.Equal(2, handler.Count("GET", "v1/files/"));
     }
 
     [Fact]
@@ -67,7 +78,7 @@ public sealed class ComicImageRendererTests
         {
             BaseAddress = new Uri("https://api.mistral.ai/")
         };
-        var renderer = new ComicImageRenderer(httpClient, "test-key", "mistral-medium-latest");
+        var renderer = new ComicImageRenderer(httpClient, "test-key", "mistral-medium-latest", publicHttpClient: httpClient);
 
         var exception = await Assert.ThrowsAsync<HttpRequestException>(
             () => renderer.RenderPanelsAsync(SampleComic(2), "Swedish", null));
@@ -85,7 +96,7 @@ public sealed class ComicImageRendererTests
         {
             BaseAddress = new Uri("https://api.mistral.ai/")
         };
-        var renderer = new ComicImageRenderer(httpClient, "test-key", "mistral-medium-latest");
+        var renderer = new ComicImageRenderer(httpClient, "test-key", "mistral-medium-latest", publicHttpClient: httpClient);
 
         await Assert.ThrowsAsync<InvalidOperationException>(
             () => renderer.RenderPanelsAsync(SampleComic(2), "Swedish", null));
@@ -94,9 +105,9 @@ public sealed class ComicImageRendererTests
     private sealed record RecordedRequest(string Method, string Path, string Body);
 
     /// <summary>
-    /// Routes Mistral API calls: agent creation, conversations (returning a
-    /// tool_file reference per call) and file downloads (serving a small
-    /// generated PNG).
+    /// Routes Mistral API calls: conversations (returning a generated image
+    /// per call, either as a markdown link or a tool_file chunk) and image
+    /// downloads (serving a small fixed PNG).
     /// </summary>
     private sealed class RoutingHandler : HttpMessageHandler
     {
@@ -104,6 +115,7 @@ public sealed class ComicImageRendererTests
 
         public HttpStatusCode ConversationsStatus { get; set; } = HttpStatusCode.OK;
         public bool EmptyConversation { get; set; }
+        public bool UseToolFileChunks { get; set; }
 
         public List<RecordedRequest> Bodies { get; } = [];
 
@@ -123,11 +135,6 @@ public sealed class ComicImageRendererTests
                 Bodies.Add(new RecordedRequest(request.Method.Method, path, body));
             }
 
-            if (request.Method == HttpMethod.Post && path == "v1/agents")
-            {
-                return Json("{\"id\":\"ag-test\"}");
-            }
-
             if (request.Method == HttpMethod.Post && path == "v1/conversations")
             {
                 if (ConversationsStatus != HttpStatusCode.OK)
@@ -138,14 +145,26 @@ public sealed class ComicImageRendererTests
                     };
                 }
 
-                var fileId = $"file-{Interlocked.Increment(ref _conversationCount)}";
-                var outputs = EmptyConversation
-                    ? "[]"
-                    : $$"""[{"role":"assistant","content":[{"type":"text","text":"Here is the panel."},{"type":"tool_file","file_id":"{{fileId}}","file_name":"panel.png"}]}]""";
+                if (EmptyConversation)
+                {
+                    return Json("""{"conversation_id":"conv-1","outputs":[]}""");
+                }
+
+                var n = Interlocked.Increment(ref _conversationCount);
+                string outputs;
+                if (UseToolFileChunks)
+                {
+                    outputs = $$"""[{"role":"assistant","content":[{"type":"text","text":"Here is the panel."},{"type":"tool_file","file_id":"file-{{n}}","file_name":"panel.png"}]}]""";
+                }
+                else
+                {
+                    outputs = $$"""[{"role":"assistant","content":"Here you go:\n\n![panel](https://files.test/panel-{{n}}.jpg)"}]""";
+                }
                 return Json($$"""{"conversation_id":"conv-1","outputs":{{outputs}}}""");
             }
 
-            if (request.Method == HttpMethod.Get && path.StartsWith("v1/files/", StringComparison.Ordinal))
+            if (request.Method == HttpMethod.Get &&
+                (path.StartsWith("v1/files/", StringComparison.Ordinal) || path.StartsWith("panel-", StringComparison.Ordinal)))
             {
                 return new HttpResponseMessage(HttpStatusCode.OK)
                 {

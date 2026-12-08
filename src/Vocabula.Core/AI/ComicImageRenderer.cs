@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Vocabula.Core.Models;
@@ -10,12 +11,13 @@ namespace Vocabula.Core.AI;
 
 /// <summary>
 /// Turns a <see cref="ComicStrip"/> into real comic-panel images. Each panel
-/// is drawn by Mistral's image_generation tool (agents + conversations API,
-/// model mistral-medium-latest). Panels are generated concurrently, so a
-/// strip costs roughly one panel's latency, not the sum of all panels. The
-/// app lays the panels out as a grid, comic-strip style.
+/// is drawn by Mistral's image_generation tool, invoked directly on the
+/// conversations API (model + tools; agent creation is not enabled on every
+/// organization, but the tool works without an agent). Panels are generated
+/// concurrently, so a strip costs roughly one panel's latency, not the sum of
+/// all panels. The app lays the panels out as a grid, comic-strip style.
 /// </summary>
-public sealed class ComicImageRenderer : IComicImageRenderer
+public sealed partial class ComicImageRenderer : IComicImageRenderer
 {
     // Image generation is far slower than chat; one attempt per panel plus
     // a single retry on transient errors keeps a stuck panel from hanging
@@ -23,10 +25,10 @@ public sealed class ComicImageRenderer : IComicImageRenderer
     private const int MaxAttempts = 2;
 
     private readonly HttpClient _httpClient;
+    // Signed image URLs are public: download them without the API key.
+    private readonly HttpClient _publicHttpClient;
     private readonly string _imageModel;
     private readonly ILogger _logger;
-    private readonly SemaphoreSlim _agentLock = new(1, 1);
-    private string? _agentId;
 
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
     {
@@ -37,13 +39,15 @@ public sealed class ComicImageRenderer : IComicImageRenderer
         HttpClient httpClient,
         string apiKey,
         string imageModel,
-        ILogger<ComicImageRenderer>? logger = null)
+        ILogger<ComicImageRenderer>? logger = null,
+        HttpClient? publicHttpClient = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(apiKey);
         ArgumentNullException.ThrowIfNull(httpClient);
         ArgumentException.ThrowIfNullOrWhiteSpace(imageModel);
 
         _httpClient = httpClient;
+        _publicHttpClient = publicHttpClient ?? new HttpClient();
         _imageModel = imageModel;
         _logger = logger ?? NullLogger<ComicImageRenderer>.Instance;
         _httpClient.DefaultRequestHeaders.Authorization =
@@ -63,52 +67,15 @@ public sealed class ComicImageRenderer : IComicImageRenderer
             throw new ArgumentException("The comic has no panels to draw.", nameof(comic));
         }
 
-        var agentId = await GetOrCreateAgentAsync(cancellationToken);
         var style = GenreStyle(genre);
 
         // Task.WhenAll preserves the input order, so panels come back in
         // reading order.
         return await Task.WhenAll(comic.Panels.Select((panel, index) =>
-            GeneratePanelAsync(agentId, panel, index, comic.Panels.Count, targetLanguage, style, cancellationToken)));
-    }
-
-    private async Task<string> GetOrCreateAgentAsync(CancellationToken cancellationToken)
-    {
-        await _agentLock.WaitAsync(cancellationToken);
-        try
-        {
-            if (_agentId != null)
-            {
-                return _agentId;
-            }
-
-            // The image_generation tool only runs on agents, so one agent is
-            // created lazily and reused for every panel of every chapter.
-            var request = new
-            {
-                model = _imageModel,
-                name = "Vocabula Comic Artist",
-                description = "Draws one comic panel per request for Vocabula language-learning chapters.",
-                instructions = "Always answer by using the image generation tool. Generate exactly one image per request, nothing else.",
-                tools = new[] { new { type = "image_generation" } },
-                completion_args = new { temperature = 0.3, top_p = 0.95 }
-            };
-
-            var body = await SendWithRetryAsync("v1/agents", request, cancellationToken);
-            using var doc = JsonDocument.Parse(body);
-            _agentId = doc.RootElement.TryGetProperty("id", out var id) && id.ValueKind == JsonValueKind.String
-                ? id.GetString()
-                : null;
-            return _agentId ?? throw new InvalidOperationException("Mistral returned an agent without an id.");
-        }
-        finally
-        {
-            _agentLock.Release();
-        }
+            GeneratePanelAsync(panel, index, comic.Panels.Count, targetLanguage, style, cancellationToken)));
     }
 
     private async Task<byte[]> GeneratePanelAsync(
-        string agentId,
         ComicPanel panel,
         int index,
         int total,
@@ -116,12 +83,16 @@ public sealed class ComicImageRenderer : IComicImageRenderer
         string style,
         CancellationToken cancellationToken)
     {
+        // The image_generation tool runs directly on a conversation with a
+        // model and tools - no agent needed (agent creation is not available
+        // on every organization).
         var request = new
         {
-            agent_id = agentId,
+            model = _imageModel,
+            inputs = BuildPanelPrompt(panel, index, total, targetLanguage, style),
+            tools = new[] { new { type = "image_generation" } },
             store = false,
-            stream = false,
-            inputs = BuildPanelPrompt(panel, index, total, targetLanguage, style)
+            stream = false
         };
 
         var body = await SendWithRetryAsync("v1/conversations", request, cancellationToken);
@@ -175,8 +146,10 @@ public sealed class ComicImageRenderer : IComicImageRenderer
         _           => "comedy comic: bright cheerful colors, exaggerated funny expressions"
     };
 
-    // The conversation response carries the generated image as a tool_file
-    // chunk (download via the files API) or, on some models, as an image_url.
+    // The conversation response carries the generated image either as a
+    // tool_file chunk (download via the files API), an image_url chunk, or -
+    // with store:false - as a markdown image link inside a plain string
+    // content pointing at a signed, publicly downloadable URL.
     private static (string? FileId, string? Url) ExtractImageReference(string conversationJson)
     {
         using var doc = JsonDocument.Parse(conversationJson);
@@ -189,7 +162,18 @@ public sealed class ComicImageRenderer : IComicImageRenderer
         string? url = null;
         foreach (var output in outputs.EnumerateArray())
         {
-            if (!output.TryGetProperty("content", out var content) || content.ValueKind != JsonValueKind.Array)
+            if (!output.TryGetProperty("content", out var content))
+            {
+                continue;
+            }
+
+            if (content.ValueKind == JsonValueKind.String)
+            {
+                url ??= ExtractUrlFromText(content.GetString());
+                continue;
+            }
+
+            if (content.ValueKind != JsonValueKind.Array)
             {
                 continue;
             }
@@ -212,6 +196,21 @@ public sealed class ComicImageRenderer : IComicImageRenderer
 
         return (fileId, url);
     }
+
+    private static string? ExtractUrlFromText(string? text)
+    {
+        if (string.IsNullOrEmpty(text))
+        {
+            return null;
+        }
+
+        // Markdown image: ![alt](https://...)
+        var match = MarkdownImageUrl().Match(text);
+        return match.Success ? match.Groups["url"].Value : null;
+    }
+
+    [GeneratedRegex(@"!\[[^\]]*\]\((?<url>https?://[^)]+)\)")]
+    private static partial Regex MarkdownImageUrl();
 
     private async Task<string> SendWithRetryAsync(string endpointPath, object request, CancellationToken cancellationToken)
     {
@@ -288,7 +287,7 @@ public sealed class ComicImageRenderer : IComicImageRenderer
     }
 
     private Task<byte[]> DownloadUrlAsync(string url, CancellationToken cancellationToken)
-        => _httpClient.GetByteArrayAsync(url, cancellationToken);
+        => _publicHttpClient.GetByteArrayAsync(url, cancellationToken);
 
     private static bool IsTransient(HttpStatusCode statusCode) => statusCode switch
     {
