@@ -281,8 +281,9 @@ public sealed class StoryGenerator : IStoryGenerator
             // the story text: LLMs cannot reliably count their own words.
             var transcript = string.Join("\n", comic.Panels.SelectMany(panel => panel.Lines.Select(line => line.Text)));
             var newWords = StoryWordChecker.FindNewWords(transcript, allowedTerms, targetLanguageCode);
+            var speakerFeedback = SpeakerBalanceFeedback(comic);
 
-            if (newWords.Count <= StoryWordChecker.MaxNewWordsPerChapter || rewrites >= MaxRewrites)
+            if ((newWords.Count <= StoryWordChecker.MaxNewWordsPerChapter && speakerFeedback == null) || rewrites >= MaxRewrites)
             {
                 var computed = new HashSet<string>(newWords, StringComparer.Ordinal);
                 var verified = comic.NewWords
@@ -299,8 +300,36 @@ public sealed class StoryGenerator : IStoryGenerator
 
             rewrites++;
             messages.Add(new { role = "assistant", content = JsonSerializer.Serialize(comic, JsonOptions) });
-            messages.Add(new { role = "user", content = BuildRewriteFeedback(newWords) });
+            messages.Add(new { role = "user", content = BuildRewriteFeedback(newWords, speakerFeedback) });
         }
+    }
+
+    // One character saying (almost) every line is a classic comic-script
+    // failure: checked in code because the model cannot count its own lines.
+    private static string? SpeakerBalanceFeedback(ComicStrip comic)
+    {
+        var lines = comic.Panels.SelectMany(panel => panel.Lines).ToList();
+        if (lines.Count < 4)
+        {
+            return null;
+        }
+
+        var bySpeaker = lines
+            .GroupBy(line => line.Speaker.Trim())
+            .OrderByDescending(group => group.Count())
+            .ToList();
+
+        if (bySpeaker.Count < 2)
+        {
+            return "Only one character speaks in the whole strip.";
+        }
+
+        var top = bySpeaker[0];
+        return top.Count() * 2 > lines.Count
+            ? $"Character '{top.Key}' speaks {top.Count()} of {lines.Count} lines. "
+              + "Rebalance: every line must be the logical reply of the right character, "
+              + "and no character may speak more than half of all lines."
+            : null;
     }
 
     private static string BuildComicPrompt(
@@ -328,6 +357,7 @@ public sealed class StoryGenerator : IStoryGenerator
             "Every line must be a logical, in-character reply to what was just said, in CORRECT " + knowledge.TargetLanguage + " grammar " +
             "(for example in Swedish 'Han heter...' answers 'Vad heter du?' from the other person - never 'Jag heter han'). " +
             "Check every line for logic and grammar before answering. " +
+            "Alternate speakers naturally: each line is the logical reply of the right character, and no single character may speak more than half of all lines in the strip. " +
             "3. Write the title of THIS chapter in " + knowledge.TargetLanguage + ", maximum 4 words, favouring words from the supplied vocabulary. " +
             "4. Use ONLY the vocabulary and grammar supplied below, plus the basic function words needed to form sentences. " +
             "5. You may use AT MOST 3 words that are not in the supplied lists across ALL panels; " +
@@ -444,14 +474,15 @@ public sealed class StoryGenerator : IStoryGenerator
                "Approved notebook knowledge:\n" + knowledgeJson;
     }
 
-    private static string BuildRewriteFeedback(IReadOnlyList<string> newWords)
+    private static string BuildRewriteFeedback(IReadOnlyList<string> newWords, string? speakerFeedback = null)
     {
-        return "Your chapter uses more than " + StoryWordChecker.MaxNewWordsPerChapter +
+        var feedback = "Your chapter uses more than " + StoryWordChecker.MaxNewWordsPerChapter +
                " words that are not in the supplied lists: " + string.Join(", ", newWords) + ". " +
                "Rewrite the chapter with the same constraints and the same JSON output format, " +
                "replacing these words with supplied vocabulary wherever possible. " +
                "Keep the same story and the same summary, and keep the requested length " +
                "(2 to 5 paragraphs) — do not shorten the chapter.";
+        return speakerFeedback == null ? feedback : feedback + " " + speakerFeedback;
     }
 
     private static IEnumerable<string> CollectAllowedTerms(

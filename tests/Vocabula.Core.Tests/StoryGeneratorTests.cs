@@ -309,6 +309,56 @@ public sealed class StoryGeneratorTests
         Assert.Equal(NewWordKinds.Ai, word.Kind);
     }
 
+    [Fact]
+    public async Task GenerateComicAsync_OneSpeakerSayingAlmostEverything_TriggersRebalanceRewrite()
+    {
+        var client = new RecordingMistralClient();
+        // First answer: Anna says 4 of 5 lines - the rewrite must be requested.
+        client.Enqueue(new ComicStrip(
+            "Hej",
+            [new ComicPanel("🏠", [new ComicLine("Anna", "Hej!"), new ComicLine("Anna", "Jag heter Anna.")]),
+             new ComicPanel("☕", [new ComicLine("Anna", "Vill du ha kaffe?"), new ComicLine("Anna", "Jag med."),
+                               new ComicLine("Erik", "Ja!")])],
+            [],
+            "Anna säger hej.",
+            [],
+            [],
+            SampleState));
+        client.Enqueue(ComicSample());
+        var generator = new StoryGenerator(client, "mistral-medium-latest");
+
+        var comic = await generator.GenerateComicAsync(Knowledge, "sv", cancellationToken: default);
+
+        Assert.Equal(2, client.Requests.Count);
+        var second = JsonSerializer.SerializeToDocument(client.Requests[1]);
+        var messages = second.RootElement.GetProperty("messages").EnumerateArray().ToList();
+        var feedback = messages.Last(m => m.GetProperty("role").GetString() == "user")
+            .GetProperty("content").GetString()!;
+        Assert.Contains("Rebalance", feedback);
+        Assert.Contains("Anna", feedback);
+        Assert.Single(comic.Panels);
+    }
+
+    [Fact]
+    public async Task GenerateComicAsync_BalancedSpeakers_NoRewriteRequested()
+    {
+        var client = new RecordingMistralClient();
+        client.Enqueue(new ComicStrip(
+            "Hej",
+            [new ComicPanel("🏠", [new ComicLine("Anna", "Hej!"), new ComicLine("Erik", "Hej!")]),
+             new ComicPanel("☕", [new ComicLine("Anna", "Vad heter du?"), new ComicLine("Erik", "Erik.")])],
+            [],
+            "Anna och Erik säger hej.",
+            [],
+            [],
+            SampleState));
+        var generator = new StoryGenerator(client, "mistral-medium-latest");
+
+        await generator.GenerateComicAsync(Knowledge, "sv", cancellationToken: default);
+
+        Assert.Single(client.Requests);
+    }
+
     private static ComicStrip ComicSample() => new(
         "Hej",
         [new ComicPanel("🏠", [new ComicLine("Anna", "Hej!")])],

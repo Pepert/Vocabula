@@ -192,6 +192,7 @@ public sealed partial class ComicImageRenderer : IComicImageRenderer
                + "The panel MUST show the following dialogue in white speech bubbles with tails. "
                + "Draw EXACTLY one speech bubble per line listed below - no extra bubbles, no invented dialogue, "
                + "and each line is spoken only by its named speaker. "
+               + "Each bubble's tail must point to exactly one character - its speaker - never between two characters. "
                + "Copy the dialogue character by character, EXACTLY as written below - including every accent "
                + "(å, ä, ö, é, ...) and all punctuation; never add, drop, reword or 'correct' a single letter, and do not translate. "
                + $"The dialogue is in {targetLanguage}:\n{lines}\n"

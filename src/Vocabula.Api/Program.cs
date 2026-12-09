@@ -58,12 +58,13 @@ builder.Services.AddSingleton<INotebookKnowledgeExtractor>(_ =>
         "mistral-small-latest"));
 
 // The generator needs stronger instruction-following than the extractor:
-// it must respect the new-word cap and reuse the chapter recap, which
-// mistral-medium does far more reliably than small.
+// it must respect the new-word cap, write logical dialogue and reuse the
+// chapter recap - mistral-large is markedly more reliable than small or
+// medium on beginner-level grammar in less-common languages.
 builder.Services.AddSingleton<IStoryGenerator>(_ =>
     new StoryGenerator(
         _.GetRequiredService<IMistralClient>(),
-        "mistral-medium-latest"));
+        "mistral-large-latest"));
 
 // Comic strips are drawn as real images via Mistral's image_generation tool
 // (agents + conversations API). Rendering runs in the background and is not
@@ -81,7 +82,7 @@ builder.Services.AddSingleton<IComicImageRenderer>(_ =>
     return new ComicImageRenderer(
         new HttpClient { BaseAddress = new Uri("https://api.mistral.ai/"), Timeout = TimeSpan.FromSeconds(90) },
         apiKey,
-        "mistral-medium-latest",
+        "mistral-large-latest",
         _.GetRequiredService<ILogger<ComicImageRenderer>>());
 });
 
