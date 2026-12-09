@@ -241,6 +241,34 @@ public sealed class StoryFlowTests
     }
 
     [Fact]
+    public async Task Generate_WhenGenerationExceedsTheBudget_Returns503NotAHanging504()
+    {
+        using var factory = new AuthenticatedWebApplicationFactory
+        {
+            GenerationBudgetSeconds = 1,
+            StoryDelay = TimeSpan.FromSeconds(30)
+        };
+        using var client = factory.CreateClient();
+        factory.SeedUser(learningLanguage: "sv");
+
+        using var form = AuthenticatedWebApplicationFactory.NotebookForm(imageCount: 1);
+        var knowledge = await (await client.PostAsync("/api/knowledge/extract", form))
+            .Content.ReadFromJsonAsync<NotebookKnowledge>(JsonOptions);
+        Assert.NotNull(knowledge);
+
+        using var generate = await client.PostAsync(
+            "/api/stories/generate",
+            AuthenticatedWebApplicationFactory.KnowledgeJson(knowledge!));
+
+        // The request-level budget (1 s here, 50 s in prod) fires well
+        // before the load balancer's 60 s idle timeout: a clean, retryable
+        // 503 instead of a 504.
+        Assert.Equal((HttpStatusCode)503, generate.StatusCode);
+        var problem = await generate.Content.ReadFromJsonAsync<HttpValidationProblemDetailsStub>(JsonOptions);
+        Assert.Equal("Generation timed out", problem?.Title);
+    }
+
+    [Fact]
     public async Task ComicImage_RendersInBackground_ThenServesPng()
     {
         using var factory = new AuthenticatedWebApplicationFactory();

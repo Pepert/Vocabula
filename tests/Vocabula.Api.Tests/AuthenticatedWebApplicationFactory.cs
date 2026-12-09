@@ -33,6 +33,12 @@ public sealed class AuthenticatedWebApplicationFactory : WebApplicationFactory<P
     /// </summary>
     public bool EnsureExtractorThrows { get; set; }
 
+    /// <summary>Overrides StoryGeneration:BudgetSeconds (e.g. 1 s in tests).</summary>
+    public double? GenerationBudgetSeconds { get; set; }
+
+    /// <summary>When set, the fake story generator waits this long (to test the budget).</summary>
+    public TimeSpan? StoryDelay { get; set; }
+
     /// <summary>
     /// Inserts the account row matching the test principal, optionally with
     /// a UI language and/or learning language preference. Call after
@@ -110,7 +116,8 @@ public sealed class AuthenticatedWebApplicationFactory : WebApplicationFactory<P
                 ["Authentication:Cognito:UserPoolId"] = "eu-west-3_testpool",
                 ["MISTRAL_API_KEY"] = "test-key",
                 ["ConnectionStrings:VocabulaDb"] = "Host=localhost;Database=test",
-                ["ASPNETCORE_URLS"] = "http://127.0.0.1:0"
+                ["ASPNETCORE_URLS"] = "http://127.0.0.1:0",
+                ["StoryGeneration:BudgetSeconds"] = (GenerationBudgetSeconds ?? 50).ToString(System.Globalization.CultureInfo.InvariantCulture)
             });
 
             config.AddInMemoryCollection(new Dictionary<string, string?>
@@ -138,7 +145,7 @@ public sealed class AuthenticatedWebApplicationFactory : WebApplicationFactory<P
             // Fake AI services.
             services.Replace(ServiceDescriptor.Singleton<INotebookKnowledgeExtractor>(_extractor));
             services.Replace(ServiceDescriptor.Singleton<IStoryGenerator>(
-                new FakeStoryGenerator(() => StoryResult, state => ReceivedStoryStates.Add(state), genre => ReceivedGenres.Add(genre), () => ComicResult)));
+                new FakeStoryGenerator(() => StoryResult, state => ReceivedStoryStates.Add(state), genre => ReceivedGenres.Add(genre), () => ComicResult, StoryDelay)));
             services.Replace(ServiceDescriptor.Singleton<IComicImageRenderer>(new FakeComicImageRenderer()));
 
             _cognitoDeleter.ThrowOnDelete = () => EnsureCognitoDeleterThrows;
@@ -239,9 +246,10 @@ public sealed class AuthenticatedWebApplicationFactory : WebApplicationFactory<P
         Func<GeneratedStory> story,
         Action<string?> recordState,
         Action<string?> recordGenre,
-        Func<ComicStrip> comic) : IStoryGenerator
+        Func<ComicStrip> comic,
+        TimeSpan? delay = null) : IStoryGenerator
     {
-        public Task<GeneratedStory> GenerateAsync(
+        public async Task<GeneratedStory> GenerateAsync(
             NotebookKnowledge knowledge,
             string targetLanguageCode,
             string? previousStorySummary = null,
@@ -254,10 +262,14 @@ public sealed class AuthenticatedWebApplicationFactory : WebApplicationFactory<P
         {
             recordState(previousStoryState);
             recordGenre(genre);
-            return Task.FromResult(story());
+            if (delay is { } d)
+            {
+                await Task.Delay(d, cancellationToken);
+            }
+            return story();
         }
 
-        public Task<ComicStrip> GenerateComicAsync(
+        public async Task<ComicStrip> GenerateComicAsync(
             NotebookKnowledge knowledge,
             string targetLanguageCode,
             string? previousStorySummary = null,
@@ -270,7 +282,11 @@ public sealed class AuthenticatedWebApplicationFactory : WebApplicationFactory<P
         {
             recordState(previousStoryState);
             recordGenre(genre);
-            return Task.FromResult(comic());
+            if (delay is { } d)
+            {
+                await Task.Delay(d, cancellationToken);
+            }
+            return comic();
         }
     }
 

@@ -19,11 +19,17 @@ namespace Vocabula.Api.Controllers;
 [Authorize]
 public sealed class StoriesController : ControllerBase
 {
+    // The load balancer drops requests idle for 60 s, so generation gets a
+    // hard budget below that: on expiry the API answers 503 (retryable)
+    // instead of letting the ALB kill the request with a bare 504.
+    private const double DefaultGenerationBudgetSeconds = 50;
+
     private readonly IStoryGenerator _generator;
     private readonly IComicImageRenderer _comicImageRenderer;
     private readonly VocabulaDbContext _dbContext;
     private readonly ICurrentAppUser _currentAppUser;
     private readonly IServiceScopeFactory _scopeFactory;
+    private readonly IConfiguration _configuration;
     private readonly ILogger<StoriesController> _logger;
 
     public StoriesController(
@@ -32,6 +38,7 @@ public sealed class StoriesController : ControllerBase
         VocabulaDbContext dbContext,
         ICurrentAppUser currentAppUser,
         IServiceScopeFactory scopeFactory,
+        IConfiguration configuration,
         ILogger<StoriesController> logger)
     {
         _generator = generator;
@@ -39,6 +46,7 @@ public sealed class StoriesController : ControllerBase
         _dbContext = dbContext;
         _currentAppUser = currentAppUser;
         _scopeFactory = scopeFactory;
+        _configuration = configuration;
         _logger = logger;
     }
 
@@ -55,6 +63,14 @@ public sealed class StoriesController : ControllerBase
                 Detail = "Please provide NotebookKnowledge in the request body."
             });
         }
+
+        // Hard budget for the whole request (all Mistral attempts and
+        // rewrites included), kept under the ALB's 60 s idle timeout.
+        var budgetSeconds = _configuration.GetValue<double?>("StoryGeneration:BudgetSeconds")
+                            ?? DefaultGenerationBudgetSeconds;
+        using var budgetCts = new CancellationTokenSource(TimeSpan.FromSeconds(budgetSeconds));
+        using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, budgetCts.Token);
+        cancellationToken = linkedCts.Token;
 
         try
         {
@@ -404,6 +420,16 @@ public sealed class StoriesController : ControllerBase
                 Title = "Mistral API error",
                 Detail = ex.Message,
                 Status = statusCode
+            });
+        }
+        catch (OperationCanceledException) when (budgetCts.IsCancellationRequested)
+        {
+            _logger.LogWarning("Chapter generation exceeded the {Budget}s budget", budgetSeconds);
+            return StatusCode(503, new ProblemDetails
+            {
+                Title = "Generation timed out",
+                Detail = "The chapter took too long to generate this time. Please try again.",
+                Status = 503
             });
         }
     }
