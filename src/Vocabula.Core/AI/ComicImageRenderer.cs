@@ -69,10 +69,45 @@ public sealed partial class ComicImageRenderer : IComicImageRenderer
 
         var style = GenreStyle(genre);
 
+        // One reference image first: every panel is drawn with it as an
+        // image input, so the art style and the characters stay consistent
+        // across the whole strip (panels drawn independently drift).
+        var reference = await GenerateReferenceImageAsync(comic.StoryState.Characters, style, cancellationToken);
+        var referenceDataUrl = $"data:{SniffMime(reference)};base64,{Convert.ToBase64String(reference)}";
+
         // Task.WhenAll preserves the input order, so panels come back in
         // reading order.
         return await Task.WhenAll(comic.Panels.Select((panel, index) =>
-            GeneratePanelAsync(panel, index, comic.Panels.Count, targetLanguage, style, cancellationToken)));
+            GeneratePanelAsync(panel, index, comic.Panels.Count, targetLanguage, style, referenceDataUrl, cancellationToken)));
+    }
+
+    private async Task<byte[]> GenerateReferenceImageAsync(
+        string? characters,
+        string style,
+        CancellationToken cancellationToken)
+    {
+        var prompt =
+            "Generate ONE comic art style reference image. "
+            + $"Style: {style}; bold black ink outlines, flat clean colors. "
+            + "Draw the story's characters ("
+            + (string.IsNullOrWhiteSpace(characters) ? "the main characters" : characters)
+            + ") full-body in neutral poses on a plain white background. "
+            + "NO text, NO speech bubbles, NO panel borders - just the characters. "
+            + "Later panels are drawn with this image as reference and must copy its exact art style and these exact characters.";
+
+        var request = new
+        {
+            model = _imageModel,
+            inputs = prompt,
+            tools = new[] { new { type = "image_generation" } },
+            store = false,
+            stream = false
+        };
+
+        var body = await SendWithRetryAsync("v1/conversations", request, cancellationToken);
+        var image = await DownloadGeneratedImageAsync(body, "style reference", cancellationToken);
+        _logger.LogInformation("Comic style reference drawn ({Bytes} bytes)", image.Length);
+        return image;
     }
 
     private async Task<byte[]> GeneratePanelAsync(
@@ -81,43 +116,66 @@ public sealed partial class ComicImageRenderer : IComicImageRenderer
         int total,
         string targetLanguage,
         string style,
+        string referenceDataUrl,
         CancellationToken cancellationToken)
     {
         // The image_generation tool runs directly on a conversation with a
         // model and tools - no agent needed (agent creation is not available
-        // on every organization).
+        // on every organization). The reference image rides along as an
+        // image_url input so every panel matches the same style/characters.
         var request = new
         {
             model = _imageModel,
-            inputs = BuildPanelPrompt(panel, index, total, targetLanguage, style),
+            inputs = new[]
+            {
+                new
+                {
+                    role = "user",
+                    content = new object[]
+                    {
+                        new
+                        {
+                            type = "text",
+                            text = BuildPanelPrompt(panel, index, total, targetLanguage, style)
+                                + " Match the attached reference image's art style and characters EXACTLY."
+                        },
+                        new { type = "image_url", image_url = new { url = referenceDataUrl } }
+                    }
+                }
+            },
             tools = new[] { new { type = "image_generation" } },
             store = false,
             stream = false
         };
 
         var body = await SendWithRetryAsync("v1/conversations", request, cancellationToken);
-        var (fileId, url) = ExtractImageReference(body);
-
-        byte[] imageBytes;
-        if (fileId != null)
-        {
-            imageBytes = await DownloadAsync($"v1/files/{fileId}/content", cancellationToken);
-        }
-        else if (url != null)
-        {
-            imageBytes = await DownloadUrlAsync(url, cancellationToken);
-        }
-        else
-        {
-            throw new InvalidOperationException(
-                $"Mistral's image agent returned no image for panel {index + 1}/{total}.");
-        }
+        var imageBytes = await DownloadGeneratedImageAsync(body, $"panel {index + 1}/{total}", cancellationToken);
 
         _logger.LogInformation(
             "Comic panel {Index}/{Total} drawn ({Bytes} bytes)",
             index + 1, total, imageBytes.Length);
         return imageBytes;
     }
+
+    private async Task<byte[]> DownloadGeneratedImageAsync(string conversationJson, string what, CancellationToken cancellationToken)
+    {
+        var (fileId, url) = ExtractImageReference(conversationJson);
+
+        if (fileId != null)
+        {
+            return await DownloadAsync($"v1/files/{fileId}/content", cancellationToken);
+        }
+
+        if (url != null)
+        {
+            return await DownloadUrlAsync(url, cancellationToken);
+        }
+
+        throw new InvalidOperationException($"Mistral's image generation returned no image for the {what}.");
+    }
+
+    private static string SniffMime(byte[] image) =>
+        image.Length > 1 && image[0] == 0x89 ? "image/png" : "image/jpeg";
 
     private static string BuildPanelPrompt(
         ComicPanel panel,
@@ -132,6 +190,8 @@ public sealed partial class ComicImageRenderer : IComicImageRenderer
                + $"Style: {style}; bold black ink outlines, flat clean colors, expressive characters, clear composition. "
                + $"Scene: {panel.Scene}. "
                + "The panel MUST show the following dialogue in white speech bubbles with tails. "
+               + "Draw EXACTLY one speech bubble per line listed below - no extra bubbles, no invented dialogue, "
+               + "and each line is spoken only by its named speaker. "
                + "Copy the dialogue character by character, EXACTLY as written below - including every accent "
                + "(å, ä, ö, é, ...) and all punctuation; never add, drop, reword or 'correct' a single letter, and do not translate. "
                + $"The dialogue is in {targetLanguage}:\n{lines}\n"

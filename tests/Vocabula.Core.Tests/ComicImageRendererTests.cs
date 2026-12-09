@@ -36,22 +36,29 @@ public sealed class ComicImageRendererTests
         Assert.Equal(4, panels.Count);
         Assert.All(panels, image => Assert.True(image.Length > 8));
 
-        // One conversation per panel, one image download per panel, and no
-        // agent creation (not available on every organization).
+        // One style-reference conversation + one per panel, one image
+        // download each, and no agent creation (not available on every
+        // organization).
         Assert.Equal(0, handler.Count("POST", "v1/agents"));
-        Assert.Equal(4, handler.Count("POST", "v1/conversations"));
-        Assert.Equal(4, handler.Count("GET", "panel-"));
+        Assert.Equal(5, handler.Count("POST", "v1/conversations"));
+        Assert.Equal(5, handler.Count("GET", "panel-"));
 
-        // Every conversation carries the image_generation tool, the model,
-        // the exact dialogue and the language.
         var conversationBodies = handler.Bodies.Where(b => b.Path == "v1/conversations").ToList();
-        Assert.Equal(4, conversationBodies.Count);
         Assert.All(conversationBodies, b => Assert.Contains("image_generation", b.Body));
         Assert.All(conversationBodies, b => Assert.Contains("mistral-medium-latest", b.Body));
-        Assert.All(conversationBodies, b => Assert.Contains("Swedish", b.Body));
-        Assert.Contains("Rad 1: vad heter du?", conversationBodies[0].Body);
-        Assert.Contains("Rad 4: vad heter du?", conversationBodies[3].Body);
-        Assert.All(conversationBodies, b => Assert.Contains("EXACTLY", b.Body));
+
+        // The reference image request has no dialogue; every panel request
+        // carries the exact dialogue, the language, and the reference image.
+        var panelBodies = conversationBodies.Where(b => b.Body.Contains("vad heter du")).ToList();
+        Assert.Equal(4, panelBodies.Count);
+        Assert.Single(conversationBodies, b => !b.Body.Contains("vad heter du"));
+        Assert.All(panelBodies, b => Assert.Contains("Swedish", b.Body));
+        Assert.All(panelBodies, b => Assert.Contains("image_url", b.Body));
+        Assert.All(panelBodies, b => Assert.Contains("data:image/", b.Body));
+        Assert.Contains("Rad 1: vad heter du?", panelBodies[0].Body);
+        Assert.Contains("Rad 4: vad heter du?", panelBodies[3].Body);
+        Assert.All(panelBodies, b => Assert.Contains("EXACTLY", b.Body));
+        Assert.All(panelBodies, b => Assert.Contains("one speech bubble per line", b.Body));
     }
 
     [Fact]
@@ -67,7 +74,8 @@ public sealed class ComicImageRendererTests
         var panels = await renderer.RenderPanelsAsync(SampleComic(2), "Swedish", null);
 
         Assert.Equal(2, panels.Count);
-        Assert.Equal(2, handler.Count("GET", "v1/files/"));
+        // Reference image + 2 panels all download via the files API.
+        Assert.Equal(3, handler.Count("GET", "v1/files/"));
     }
 
     [Fact]
@@ -84,8 +92,8 @@ public sealed class ComicImageRendererTests
             () => renderer.RenderPanelsAsync(SampleComic(2), "Swedish", null));
         Assert.Equal(HttpStatusCode.InternalServerError, exception.StatusCode);
 
-        // Two attempts per panel (one retry), panels in parallel.
-        Assert.Equal(4, handler.Count("POST", "v1/conversations"));
+        // The style-reference call fails after two attempts (one retry).
+        Assert.Equal(2, handler.Count("POST", "v1/conversations"));
     }
 
     [Fact]

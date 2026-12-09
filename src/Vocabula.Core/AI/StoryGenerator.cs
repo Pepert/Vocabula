@@ -325,11 +325,14 @@ public sealed class StoryGenerator : IStoryGenerator
             "describing what happens in that panel - the app displays it as a caption between the panels, so write real narration, not a label. " +
             "Each line is a speaker (a character name from the story state) and their spoken text. " +
             "Every panel must move the story forward - never pad with repetition. " +
+            "Every line must be a logical, in-character reply to what was just said, in CORRECT " + knowledge.TargetLanguage + " grammar " +
+            "(for example in Swedish 'Han heter...' answers 'Vad heter du?' from the other person - never 'Jag heter han'). " +
+            "Check every line for logic and grammar before answering. " +
             "3. Write the title of THIS chapter in " + knowledge.TargetLanguage + ", maximum 4 words, favouring words from the supplied vocabulary. " +
             "4. Use ONLY the vocabulary and grammar supplied below, plus the basic function words needed to form sentences. " +
             "5. You may use AT MOST 3 words that are not in the supplied lists across ALL panels; " +
             "Count them before answering: if you find more than 3, rewrite with simpler wording instead of answering. " +
-            "List every such word in potentiallyNewLanguage. " +
+            "List every such word in potentiallyNewLanguage - an unknown word that is NOT listed is a critical error. " +
             "6. Do not claim an item was used unless it appears in a line. " +
             "7. Write in the summary field 1 to 3 short sentences in " + knowledge.TargetLanguage + " " +
             "at the learner's level, recapping what happened in this chapter, so the next chapter can continue the story. " +
