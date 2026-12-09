@@ -139,13 +139,14 @@ public sealed class StoryGenerator : IStoryGenerator
     // chances to rewrite before the latest attempt is returned as-is.
     private const int MaxRewrites = 2;
 
-    // Output caps: without them mistral-large keeps generating past the
-    // story and the response takes 3-6x longer (measured: 56 s vs 9-13 s
-    // on a full chapter prompt), which is what pushed requests past the
-    // load balancer's idle timeout. Generous enough to never truncate a
-    // valid answer (story <= ~250 words, comic adds panels/glosses).
-    private const int StoryMaxTokens = 1400;
-    private const int ComicMaxTokens = 2400;
+    // Output caps: without them mistral-large can run away and push the
+    // request past the load balancer's idle timeout. Set high enough that
+    // a legitimate answer is never truncated (a story is <= ~250 words;
+    // wordGlosses and the comic panels add a few hundred tokens) - a
+    // truncated answer is additionally recovered by the malformed-JSON
+    // retry below.
+    private const int StoryMaxTokens = 4096;
+    private const int ComicMaxTokens = 6144;
 
     private readonly IMistralClient _mistralClient;
     private readonly string _storyModel;
@@ -212,7 +213,18 @@ public sealed class StoryGenerator : IStoryGenerator
                 response_format = StructuredOutput("generated_story", StorySchema)
             };
 
-            story = await _mistralClient.SendAsync<GeneratedStory>(request, JsonOptions, "v1/chat/completions", cancellationToken);
+            try
+            {
+                story = await _mistralClient.SendAsync<GeneratedStory>(request, JsonOptions, "v1/chat/completions", cancellationToken);
+            }
+            catch (JsonException) when (rewrites < MaxRewrites)
+            {
+                // Malformed/truncated answer (e.g. cut by the output cap):
+                // ask once more for the complete JSON instead of failing.
+                rewrites++;
+                messages.Add(new { role = "user", content = MalformedJsonFeedback });
+                continue;
+            }
 
             // LLMs cannot reliably count their own words, so the cap is
             // verified programmatically instead of trusted.
@@ -285,7 +297,16 @@ public sealed class StoryGenerator : IStoryGenerator
                 response_format = StructuredOutput("comic_strip", ComicSchema)
             };
 
-            comic = await _mistralClient.SendAsync<ComicStrip>(request, JsonOptions, "v1/chat/completions", cancellationToken);
+            try
+            {
+                comic = await _mistralClient.SendAsync<ComicStrip>(request, JsonOptions, "v1/chat/completions", cancellationToken);
+            }
+            catch (JsonException) when (rewrites < MaxRewrites)
+            {
+                rewrites++;
+                messages.Add(new { role = "user", content = MalformedJsonFeedback });
+                continue;
+            }
 
             // The cap is verified on the dialogue transcript, exactly like
             // the story text: LLMs cannot reliably count their own words.
@@ -483,6 +504,11 @@ public sealed class StoryGenerator : IStoryGenerator
                acquiredSection +
                "Approved notebook knowledge:\n" + knowledgeJson;
     }
+
+    private const string MalformedJsonFeedback =
+        "Your previous answer was not valid JSON (it was cut off or malformed). " +
+        "Return the COMPLETE JSON object now - every required field filled in, " +
+        "nothing before the opening brace and nothing after the closing brace.";
 
     private static string BuildRewriteFeedback(IReadOnlyList<string> newWords, string? speakerFeedback = null)
     {

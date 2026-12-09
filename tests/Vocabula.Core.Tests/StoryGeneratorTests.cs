@@ -34,7 +34,13 @@ public sealed class StoryGeneratorTests
         {
             Requests.Add(request);
 
-            return Task.FromResult((T)_responses.Dequeue());
+            var response = _responses.Dequeue();
+            if (response is Exception exception)
+            {
+                throw exception;
+            }
+
+            return Task.FromResult((T)response);
         }
     }
 
@@ -369,14 +375,36 @@ public sealed class StoryGeneratorTests
         var generator = new StoryGenerator(client, "mistral-large-latest");
         await generator.GenerateAsync(Knowledge, "sv", cancellationToken: default);
         var storyRequest = JsonSerializer.SerializeToDocument(client.Requests[0]).RootElement;
-        Assert.Equal(1400, storyRequest.GetProperty("max_tokens").GetInt32());
+        Assert.Equal(4096, storyRequest.GetProperty("max_tokens").GetInt32());
 
         var comicClient = new RecordingMistralClient();
         comicClient.Enqueue(ComicSample());
         var comicGenerator = new StoryGenerator(comicClient, "mistral-large-latest");
         await comicGenerator.GenerateComicAsync(Knowledge, "sv", cancellationToken: default);
         var comicRequest = JsonSerializer.SerializeToDocument(comicClient.Requests[0]).RootElement;
-        Assert.Equal(2400, comicRequest.GetProperty("max_tokens").GetInt32());
+        Assert.Equal(6144, comicRequest.GetProperty("max_tokens").GetInt32());
+    }
+
+    [Fact]
+    public async Task GenerateComicAsync_MalformedJsonAnswer_RetriesWithRecoveryNudge()
+    {
+        var client = new RecordingMistralClient();
+        // First answer arrives truncated/malformed (as mistral-large used to
+        // produce under its reasoning budget): the generator must not fail,
+        // it asks once more for the complete JSON.
+        client.Enqueue(new System.Text.Json.JsonException("truncated"));
+        client.Enqueue(ComicSample());
+        var generator = new StoryGenerator(client, "mistral-medium-latest");
+
+        var comic = await generator.GenerateComicAsync(Knowledge, "sv", cancellationToken: default);
+
+        Assert.Equal(2, client.Requests.Count);
+        var second = JsonSerializer.SerializeToDocument(client.Requests[1]);
+        var lastUser = second.RootElement.GetProperty("messages").EnumerateArray()
+            .Last(m => m.GetProperty("role").GetString() == "user")
+            .GetProperty("content").GetString()!;
+        Assert.Contains("COMPLETE JSON", lastUser);
+        Assert.Single(comic.Panels);
     }
 
     private static ComicStrip ComicSample() => new(
