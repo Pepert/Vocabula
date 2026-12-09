@@ -139,6 +139,14 @@ public sealed class StoryGenerator : IStoryGenerator
     // chances to rewrite before the latest attempt is returned as-is.
     private const int MaxRewrites = 2;
 
+    // Output caps: without them mistral-large keeps generating past the
+    // story and the response takes 3-6x longer (measured: 56 s vs 9-13 s
+    // on a full chapter prompt), which is what pushed requests past the
+    // load balancer's idle timeout. Generous enough to never truncate a
+    // valid answer (story <= ~250 words, comic adds panels/glosses).
+    private const int StoryMaxTokens = 1400;
+    private const int ComicMaxTokens = 2400;
+
     private readonly IMistralClient _mistralClient;
     private readonly string _storyModel;
 
@@ -200,6 +208,7 @@ public sealed class StoryGenerator : IStoryGenerator
                 // Snapshot: later retries must not mutate earlier payloads.
                 messages = messages.ToList(),
                 temperature = Temperature,
+                max_tokens = StoryMaxTokens,
                 response_format = StructuredOutput("generated_story", StorySchema)
             };
 
@@ -272,6 +281,7 @@ public sealed class StoryGenerator : IStoryGenerator
                 model = _storyModel,
                 messages = messages.ToList(),
                 temperature = Temperature,
+                max_tokens = ComicMaxTokens,
                 response_format = StructuredOutput("comic_strip", ComicSchema)
             };
 

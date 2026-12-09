@@ -359,6 +359,26 @@ public sealed class StoryGeneratorTests
         Assert.Single(client.Requests);
     }
 
+    [Fact]
+    public async Task Generate_CapsMaxTokens_SoLargeAnswersWithinTheAlbTimeout()
+    {
+        // Without a cap, mistral-large runs away on full chapter prompts
+        // (measured 56 s vs 9-13 s capped) and the request 504s.
+        var client = new RecordingMistralClient();
+        client.Enqueue(ValidStory());
+        var generator = new StoryGenerator(client, "mistral-large-latest");
+        await generator.GenerateAsync(Knowledge, "sv", cancellationToken: default);
+        var storyRequest = JsonSerializer.SerializeToDocument(client.Requests[0]).RootElement;
+        Assert.Equal(1400, storyRequest.GetProperty("max_tokens").GetInt32());
+
+        var comicClient = new RecordingMistralClient();
+        comicClient.Enqueue(ComicSample());
+        var comicGenerator = new StoryGenerator(comicClient, "mistral-large-latest");
+        await comicGenerator.GenerateComicAsync(Knowledge, "sv", cancellationToken: default);
+        var comicRequest = JsonSerializer.SerializeToDocument(comicClient.Requests[0]).RootElement;
+        Assert.Equal(2400, comicRequest.GetProperty("max_tokens").GetInt32());
+    }
+
     private static ComicStrip ComicSample() => new(
         "Hej",
         [new ComicPanel("🏠", [new ComicLine("Anna", "Hej!")])],
