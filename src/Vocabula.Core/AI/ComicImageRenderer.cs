@@ -131,19 +131,24 @@ public sealed partial class ComicImageRenderer : IComicImageRenderer
         return "Generate ONE single comic book panel image (a single panel, not a page of several panels). "
                + $"Style: {style}; bold black ink outlines, flat clean colors, expressive characters, clear composition. "
                + $"Scene: {panel.Scene}. "
-               + "The panel MUST show the following dialogue in white speech bubbles with tails, lettered in a clear "
-               + "hand-lettered comic font, with the words EXACTLY as written below - do not translate, reword or "
-               + $"correct them, and keep every accent. The dialogue is in {targetLanguage}:\n{lines}\n"
+               + "The panel MUST show the following dialogue in white speech bubbles with tails. "
+               + "Copy the dialogue character by character, EXACTLY as written below - including every accent "
+               + "(å, ä, ö, é, ...) and all punctuation; never add, drop, reword or 'correct' a single letter, and do not translate. "
+               + $"The dialogue is in {targetLanguage}:\n{lines}\n"
+               + "Letter ALL speech-bubble text at one UNIFORM size, large and clearly readable "
+               + "(each line of bubble text at least 5% of the panel height). "
                + "Do not add any other text, captions or watermarks to the image. "
                + $"This is panel {index + 1} of {total} in the strip; draw only this one panel.";
     }
 
+    // The genre also drives the lettering style - best effort: image models
+    // cannot load a specific font file, only imitate a lettering style.
     private static string GenreStyle(string? genre) => genre switch
     {
-        "adventure" => "adventure comic: dynamic poses, vibrant colors, sense of action",
-        "horror"    => "horror comic: moody dark palette, dramatic shadows, suspenseful atmosphere",
-        "romance"   => "romance comic: soft warm pastel palette, gentle tender mood",
-        _           => "comedy comic: bright cheerful colors, exaggerated funny expressions"
+        "adventure" => "adventure comic: dynamic poses, vibrant colors, sense of action, bold action comic lettering",
+        "horror"    => "horror comic: moody dark palette, dramatic shadows, suspenseful atmosphere, jagged scratchy lettering",
+        "romance"   => "romance comic: soft warm pastel palette, gentle tender mood, soft flowing cursive lettering",
+        _           => "comedy comic: bright cheerful colors, exaggerated funny expressions, rounded bouncy lettering"
     };
 
     // The conversation response carries the generated image either as a

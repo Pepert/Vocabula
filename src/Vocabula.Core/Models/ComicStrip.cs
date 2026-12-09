@@ -3,8 +3,8 @@ namespace Vocabula.Core.Models;
 /// <summary>
 /// A comic-strip chapter: 4-6 panels whose dialogue carries the learning
 /// content (same constraints as story text). The strip is drawn as a real
-/// image server-side from this script; <c>scene</c> is a short setting
-/// label that may start with an emoji.
+/// image server-side from this script; <c>scene</c> is a one-sentence
+/// narration in the learned language, shown as a caption between panels.
 /// </summary>
 public sealed record ComicStrip(
     string Title,

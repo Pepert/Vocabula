@@ -320,8 +320,10 @@ public sealed class StoryGenerator : IStoryGenerator
         var constraints =
             "STRICT CONSTRAINTS: " +
             "1. Write at beginner level with short, simple sentences in the dialogue. " +
-            "2. COMIC FORMAT: 4 to 6 panels. Each panel has a scene (a short setting label, optionally starting with one emoji, " +
-            "in " + knowledge.TargetLanguage + ") and lines; each line is a speaker (a character name from the story state) and their spoken text. " +
+            "2. COMIC FORMAT: 4 to 6 panels. Each panel has a scene and lines. " +
+            "The scene is ONE short narration sentence in " + knowledge.TargetLanguage + " at beginner level, using ONLY the supplied vocabulary, " +
+            "describing what happens in that panel - the app displays it as a caption between the panels, so write real narration, not a label. " +
+            "Each line is a speaker (a character name from the story state) and their spoken text. " +
             "Every panel must move the story forward - never pad with repetition. " +
             "3. Write the title of THIS chapter in " + knowledge.TargetLanguage + ", maximum 4 words, favouring words from the supplied vocabulary. " +
             "4. Use ONLY the vocabulary and grammar supplied below, plus the basic function words needed to form sentences. " +
