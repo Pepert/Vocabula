@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Net;
+using System.Text.Json;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -335,6 +336,17 @@ public sealed class KnowledgeController : ControllerBase
                 Title = "Mistral API error",
                 Detail = ex.Message,
                 Status = statusCode
+            });
+        }
+        catch (JsonException)
+        {
+            // A malformed or truncated model answer (e.g. cut off by the
+            // output cap): retryable, not a server bug.
+            return StatusCode(503, new ProblemDetails
+            {
+                Title = "Malformed AI response",
+                Detail = "Mistral returned a malformed response. Please try again.",
+                Status = 503
             });
         }
     }

@@ -432,6 +432,17 @@ public sealed class StoriesController : ControllerBase
                 Status = 503
             });
         }
+        catch (JsonException)
+        {
+            // A malformed or truncated model answer (e.g. cut off by the
+            // output cap): retryable, not a server bug.
+            return StatusCode(503, new ProblemDetails
+            {
+                Title = "Malformed AI response",
+                Detail = "Mistral returned a malformed response. Please try again.",
+                Status = 503
+            });
+        }
     }
 
     /// <summary>
