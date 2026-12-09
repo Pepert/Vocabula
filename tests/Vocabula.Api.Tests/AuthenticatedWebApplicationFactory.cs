@@ -33,6 +33,12 @@ public sealed class AuthenticatedWebApplicationFactory : WebApplicationFactory<P
     /// </summary>
     public bool EnsureExtractorThrows { get; set; }
 
+    /// <summary>Overrides StoryGeneration:BudgetSeconds (e.g. 1 s in tests).</summary>
+    public double? GenerationBudgetSeconds { get; set; }
+
+    /// <summary>When set, the fake story generator waits this long (to test the budget).</summary>
+    public TimeSpan? StoryDelay { get; set; }
+
     /// <summary>
     /// Inserts the account row matching the test principal, optionally with
     /// a UI language and/or learning language preference. Call after
@@ -110,7 +116,8 @@ public sealed class AuthenticatedWebApplicationFactory : WebApplicationFactory<P
                 ["Authentication:Cognito:UserPoolId"] = "eu-west-3_testpool",
                 ["MISTRAL_API_KEY"] = "test-key",
                 ["ConnectionStrings:VocabulaDb"] = "Host=localhost;Database=test",
-                ["ASPNETCORE_URLS"] = "http://127.0.0.1:0"
+                ["ASPNETCORE_URLS"] = "http://127.0.0.1:0",
+                ["StoryGeneration:BudgetSeconds"] = (GenerationBudgetSeconds ?? 50).ToString(System.Globalization.CultureInfo.InvariantCulture)
             });
 
             config.AddInMemoryCollection(new Dictionary<string, string?>
@@ -138,7 +145,8 @@ public sealed class AuthenticatedWebApplicationFactory : WebApplicationFactory<P
             // Fake AI services.
             services.Replace(ServiceDescriptor.Singleton<INotebookKnowledgeExtractor>(_extractor));
             services.Replace(ServiceDescriptor.Singleton<IStoryGenerator>(
-                new FakeStoryGenerator(() => StoryResult, state => ReceivedStoryStates.Add(state), genre => ReceivedGenres.Add(genre))));
+                new FakeStoryGenerator(() => StoryResult, state => ReceivedStoryStates.Add(state), genre => ReceivedGenres.Add(genre), () => ComicResult, StoryDelay)));
+            services.Replace(ServiceDescriptor.Singleton<IComicImageRenderer>(new FakeComicImageRenderer()));
 
             _cognitoDeleter.ThrowOnDelete = () => EnsureCognitoDeleterThrows;
             services.Replace(ServiceDescriptor.Singleton<ICognitoUserDeleter>(_cognitoDeleter));
@@ -221,9 +229,27 @@ public sealed class AuthenticatedWebApplicationFactory : WebApplicationFactory<P
     /// <summary>Every genre the fake generator was called with.</summary>
     public List<string?> ReceivedGenres { get; } = [];
 
-    private sealed class FakeStoryGenerator(Func<GeneratedStory> story, Action<string?> recordState, Action<string?> recordGenre) : IStoryGenerator
+    /// <summary>Comic returned by the fake generator when the format is comic.</summary>
+    public ComicStrip ComicResult { get; set; } = new(
+        "Hej",
+        [
+            new ComicPanel("🏠 Köket", [new ComicLine("Sara", "Hej! sade hon.")]),
+            new ComicPanel("☕ Caféet", [new ComicLine("Jenny", "Hej!")]),
+        ],
+        ["sade"],
+        "Sara säger hej.",
+        [new NewWordDefinition("sade", "said")],
+        [new WordGloss("hej", "hello (word-level gloss)")],
+        new StoryState("Sara, Jenny", "Stockholm", "Chapter 1."));
+
+    private sealed class FakeStoryGenerator(
+        Func<GeneratedStory> story,
+        Action<string?> recordState,
+        Action<string?> recordGenre,
+        Func<ComicStrip> comic,
+        TimeSpan? delay = null) : IStoryGenerator
     {
-        public Task<GeneratedStory> GenerateAsync(
+        public async Task<GeneratedStory> GenerateAsync(
             NotebookKnowledge knowledge,
             string targetLanguageCode,
             string? previousStorySummary = null,
@@ -236,9 +262,48 @@ public sealed class AuthenticatedWebApplicationFactory : WebApplicationFactory<P
         {
             recordState(previousStoryState);
             recordGenre(genre);
-            return Task.FromResult(story());
+            if (delay is { } d)
+            {
+                await Task.Delay(d, cancellationToken);
+            }
+            return story();
+        }
+
+        public async Task<ComicStrip> GenerateComicAsync(
+            NotebookKnowledge knowledge,
+            string targetLanguageCode,
+            string? previousStorySummary = null,
+            IReadOnlyList<string>? acquiredVocabulary = null,
+            IReadOnlyList<string>? acquiredGrammar = null,
+            string? definitionLanguageName = null,
+            string? previousStoryState = null,
+            string? genre = null,
+            CancellationToken cancellationToken = default)
+        {
+            recordState(previousStoryState);
+            recordGenre(genre);
+            if (delay is { } d)
+            {
+                await Task.Delay(d, cancellationToken);
+            }
+            return comic();
         }
     }
+
+    /// <summary>Fake comic-strip renderer: returns fixed 1x1 PNG panels.</summary>
+    private sealed class FakeComicImageRenderer : IComicImageRenderer
+    {
+        public Task<IReadOnlyList<byte[]>> RenderPanelsAsync(
+            ComicStrip comic,
+            string targetLanguage,
+            string? genre,
+            CancellationToken cancellationToken = default)
+            => Task.FromResult<IReadOnlyList<byte[]>>([ComicPngBytes, ComicPngBytes]);
+    }
+
+    /// <summary>1x1 white PNG the fake renderer "draws"; tests assert the served bytes equal this.</summary>
+    public static readonly byte[] ComicPngBytes = Convert.FromBase64String(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==");
 
     /// <summary>
     /// Records every subject it is asked to delete, and can be made to

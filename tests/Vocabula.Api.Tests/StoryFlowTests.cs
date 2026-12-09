@@ -200,6 +200,159 @@ public sealed class StoryFlowTests
     }
 
     [Fact]
+    public async Task Generate_WithComicFormat_StoresComicJsonAndTranscript()
+    {
+        using var factory = new AuthenticatedWebApplicationFactory();
+        using var client = factory.CreateClient();
+        factory.SeedUser(learningLanguage: "sv");
+
+        using var form = AuthenticatedWebApplicationFactory.NotebookForm(imageCount: 1);
+        var knowledge = await (await client.PostAsync("/api/knowledge/extract", form))
+            .Content.ReadFromJsonAsync<NotebookKnowledge>(JsonOptions);
+        Assert.NotNull(knowledge);
+
+        // Pick the comic format for the active profile.
+        using var patch = await client.PatchAsJsonAsync(
+            "/api/users/me/format",
+            new { preferredFormat = "comic" });
+        Assert.Equal(HttpStatusCode.OK, patch.StatusCode);
+
+        using var generate = await client.PostAsync(
+            "/api/stories/generate",
+            AuthenticatedWebApplicationFactory.KnowledgeJson(knowledge!));
+        Assert.Equal(HttpStatusCode.OK, generate.StatusCode);
+
+        var result = await generate.Content.ReadFromJsonAsync<GenerateResultStub>(JsonOptions);
+        Assert.NotNull(result);
+        Assert.Equal(1, result.ChapterNumber);
+        Assert.Null(result.Story);
+        Assert.NotNull(result.Comic);
+        Assert.Equal(2, result.Comic.Panels.Count);
+
+        // The chapters list carries the comic JSON and the dialogue
+        // transcript as content, so the app can render panels anytime.
+        using var chaptersResponse = await client.GetAsync("/api/stories/chapters");
+        var chapters = await chaptersResponse.Content.ReadFromJsonAsync<ChaptersStub>(JsonOptions);
+        Assert.NotNull(chapters);
+        var chapter = Assert.Single(chapters.Chapters);
+        Assert.NotNull(chapter.Comic);
+        Assert.Contains("panels", chapter.Comic);
+        Assert.Contains("Hej! sade hon.", chapter.Content);
+    }
+
+    [Fact]
+    public async Task Generate_WhenGenerationExceedsTheBudget_Returns503NotAHanging504()
+    {
+        using var factory = new AuthenticatedWebApplicationFactory
+        {
+            GenerationBudgetSeconds = 1,
+            StoryDelay = TimeSpan.FromSeconds(30)
+        };
+        using var client = factory.CreateClient();
+        factory.SeedUser(learningLanguage: "sv");
+
+        using var form = AuthenticatedWebApplicationFactory.NotebookForm(imageCount: 1);
+        var knowledge = await (await client.PostAsync("/api/knowledge/extract", form))
+            .Content.ReadFromJsonAsync<NotebookKnowledge>(JsonOptions);
+        Assert.NotNull(knowledge);
+
+        using var generate = await client.PostAsync(
+            "/api/stories/generate",
+            AuthenticatedWebApplicationFactory.KnowledgeJson(knowledge!));
+
+        // The request-level budget (1 s here, 50 s in prod) fires well
+        // before the load balancer's 60 s idle timeout: a clean, retryable
+        // 503 instead of a 504.
+        Assert.Equal((HttpStatusCode)503, generate.StatusCode);
+        var problem = await generate.Content.ReadFromJsonAsync<HttpValidationProblemDetailsStub>(JsonOptions);
+        Assert.Equal("Generation timed out", problem?.Title);
+    }
+
+    [Fact]
+    public async Task ComicImage_RendersInBackground_ThenServesPng()
+    {
+        using var factory = new AuthenticatedWebApplicationFactory();
+        using var client = factory.CreateClient();
+        factory.SeedUser(learningLanguage: "sv");
+
+        using var form = AuthenticatedWebApplicationFactory.NotebookForm(imageCount: 1);
+        var knowledge = await (await client.PostAsync("/api/knowledge/extract", form))
+            .Content.ReadFromJsonAsync<NotebookKnowledge>(JsonOptions);
+        Assert.NotNull(knowledge);
+
+        using var patch = await client.PatchAsJsonAsync(
+            "/api/users/me/format",
+            new { preferredFormat = "comic" });
+        Assert.Equal(HttpStatusCode.OK, patch.StatusCode);
+
+        using var generate = await client.PostAsync(
+            "/api/stories/generate",
+            AuthenticatedWebApplicationFactory.KnowledgeJson(knowledge!));
+        Assert.Equal(HttpStatusCode.OK, generate.StatusCode);
+
+        // Rendering not requested yet: 202, no image.
+        using var initial = await client.GetAsync("/api/stories/chapters/1/comic-image");
+        Assert.Equal((HttpStatusCode)202, initial.StatusCode);
+
+        // Trigger the background rendering (idempotent).
+        using var trigger = await client.PostAsync("/api/stories/chapters/1/comic-image", null);
+        Assert.Equal((HttpStatusCode)202, trigger.StatusCode);
+        using var retrigger = await client.PostAsync("/api/stories/chapters/1/comic-image", null);
+        Assert.Equal((HttpStatusCode)202, retrigger.StatusCode);
+
+        // Poll until the background task stored the panel images.
+        List<string>? panels = null;
+        for (var i = 0; i < 100 && panels == null; i++)
+        {
+            using var poll = await client.GetAsync("/api/stories/chapters/1/comic-image");
+            if (poll.StatusCode == HttpStatusCode.OK)
+            {
+                var body = await poll.Content.ReadFromJsonAsync<ComicImageStub>(JsonOptions);
+                panels = body?.Panels;
+            }
+            else
+            {
+                Assert.Equal((HttpStatusCode)202, poll.StatusCode);
+                await Task.Delay(100);
+            }
+        }
+
+        Assert.NotNull(panels);
+        var expectedDataUrl = "data:image/png;base64,"
+                              + Convert.ToBase64String(AuthenticatedWebApplicationFactory.ComicPngBytes);
+        Assert.All(panels, panel => Assert.Equal(expectedDataUrl, panel));
+
+        // The chapters list reports the ready status.
+        using var chaptersResponse = await client.GetAsync("/api/stories/chapters");
+        var chapters = await chaptersResponse.Content.ReadFromJsonAsync<ChaptersStub>(JsonOptions);
+        Assert.Equal("ready", Assert.Single(chapters!.Chapters).ComicImageStatus);
+    }
+
+    [Fact]
+    public async Task ComicImage_OnStoryChapter_Returns404()
+    {
+        using var factory = new AuthenticatedWebApplicationFactory();
+        using var client = factory.CreateClient();
+        factory.SeedUser(learningLanguage: "sv");
+
+        using var form = AuthenticatedWebApplicationFactory.NotebookForm(imageCount: 1);
+        var knowledge = await (await client.PostAsync("/api/knowledge/extract", form))
+            .Content.ReadFromJsonAsync<NotebookKnowledge>(JsonOptions);
+        Assert.NotNull(knowledge);
+
+        // Default format is story: no comic JSON on the chapter.
+        using var generate = await client.PostAsync(
+            "/api/stories/generate",
+            AuthenticatedWebApplicationFactory.KnowledgeJson(knowledge!));
+        Assert.Equal(HttpStatusCode.OK, generate.StatusCode);
+
+        using var get = await client.GetAsync("/api/stories/chapters/1/comic-image");
+        Assert.Equal(HttpStatusCode.NotFound, get.StatusCode);
+        using var post = await client.PostAsync("/api/stories/chapters/1/comic-image", null);
+        Assert.Equal(HttpStatusCode.NotFound, post.StatusCode);
+    }
+
+    [Fact]
     public async Task Generate_PassesPreferredGenre_ToTheGenerator_DefaultingToComedy()
     {
         using var factory = new AuthenticatedWebApplicationFactory();
@@ -369,13 +522,22 @@ public sealed class StoryFlowTests
 
     private sealed record GenerateStub(int ChapterNumber);
 
+    private sealed record ComicPanelStub(string Scene, List<LineStub> Lines);
+    private sealed record LineStub(string Speaker, string Text);
+    private sealed record ComicStub(string Title, List<ComicPanelStub> Panels);
+    private sealed record GenerateResultStub(int ChapterNumber, object? Story, ComicStub? Comic);
+
     private sealed record ChaptersStub(ChapterStub[] Chapters);
+
+    private sealed record ComicImageStub(List<string> Panels);
 
     private sealed record ChapterStub(
         int ChapterNumber,
         string StoryTitle,
         string Title,
         string Content,
+        string? Comic,
+        string? ComicImageStatus,
         NewWordStub[] NewWords,
         DateTimeOffset CreatedAt);
 

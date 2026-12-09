@@ -109,11 +109,29 @@ public sealed class MistralClient : IMistralClient
 
         var completion = JsonSerializer.Deserialize<ChatCompletion>(responseBody, jsonOptions)
                          ?? throw new InvalidOperationException("Mistral returned an empty response.");
-        var content = completion.Choices.FirstOrDefault()?.Message.Content
-                      ?? throw new InvalidOperationException("Mistral returned no completion content.");
+        var content = completion.Choices.FirstOrDefault()?.Message.Content;
+        if (content == null)
+        {
+            throw new InvalidOperationException("Mistral returned no completion content.");
+        }
 
-        return JsonSerializer.Deserialize<T>(content, jsonOptions)
+        return JsonSerializer.Deserialize<T>(ContentToText(content.Value), jsonOptions)
                ?? throw new InvalidOperationException("Mistral returned empty structured JSON.");
+
+        // message.content is normally a string, but some models/answers
+        // return an array of content parts - concatenate their text.
+        static string ContentToText(JsonElement content) => content.ValueKind switch
+        {
+            JsonValueKind.String => content.GetString()
+                ?? throw new InvalidOperationException("Mistral returned empty message content."),
+            JsonValueKind.Array => string.Concat(content.EnumerateArray()
+                .Where(part => part.ValueKind == JsonValueKind.Object
+                               && part.TryGetProperty("text", out var text)
+                               && text.ValueKind == JsonValueKind.String)
+                .Select(part => part.GetProperty("text").GetString())),
+            _ => throw new InvalidOperationException(
+                $"Mistral returned unsupported message content kind: {content.ValueKind}.")
+        };
 
         static bool IsTransientError(HttpStatusCode statusCode)
         {
@@ -154,5 +172,5 @@ public sealed class MistralClient : IMistralClient
 
     private sealed record ChatCompletion(IReadOnlyList<Choice> Choices);
     private sealed record Choice(Message Message);
-    private sealed record Message(string Content);
+    private sealed record Message(JsonElement Content);
 }

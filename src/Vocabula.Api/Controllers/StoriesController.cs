@@ -19,25 +19,39 @@ namespace Vocabula.Api.Controllers;
 [Authorize]
 public sealed class StoriesController : ControllerBase
 {
+    // The load balancer drops requests idle for 60 s, so generation gets a
+    // hard budget below that: on expiry the API answers 503 (retryable)
+    // instead of letting the ALB kill the request with a bare 504.
+    private const double DefaultGenerationBudgetSeconds = 50;
+
     private readonly IStoryGenerator _generator;
+    private readonly IComicImageRenderer _comicImageRenderer;
     private readonly VocabulaDbContext _dbContext;
     private readonly ICurrentAppUser _currentAppUser;
+    private readonly IServiceScopeFactory _scopeFactory;
+    private readonly IConfiguration _configuration;
     private readonly ILogger<StoriesController> _logger;
 
     public StoriesController(
         IStoryGenerator generator,
+        IComicImageRenderer comicImageRenderer,
         VocabulaDbContext dbContext,
         ICurrentAppUser currentAppUser,
+        IServiceScopeFactory scopeFactory,
+        IConfiguration configuration,
         ILogger<StoriesController> logger)
     {
         _generator = generator;
+        _comicImageRenderer = comicImageRenderer;
         _dbContext = dbContext;
         _currentAppUser = currentAppUser;
+        _scopeFactory = scopeFactory;
+        _configuration = configuration;
         _logger = logger;
     }
 
     [HttpPost("generate")]
-    public async Task<ActionResult<GeneratedStory>> GenerateAsync(
+    public async Task<ActionResult<GenerateChapterResponse>> GenerateAsync(
         [FromBody] NotebookKnowledge knowledge,
         CancellationToken cancellationToken)
     {
@@ -49,6 +63,14 @@ public sealed class StoriesController : ControllerBase
                 Detail = "Please provide NotebookKnowledge in the request body."
             });
         }
+
+        // Hard budget for the whole request (all Mistral attempts and
+        // rewrites included), kept under the ALB's 60 s idle timeout.
+        var budgetSeconds = _configuration.GetValue<double?>("StoryGeneration:BudgetSeconds")
+                            ?? DefaultGenerationBudgetSeconds;
+        using var budgetCts = new CancellationTokenSource(TimeSpan.FromSeconds(budgetSeconds));
+        using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, budgetCts.Token);
+        cancellationToken = linkedCts.Token;
 
         try
         {
@@ -133,19 +155,67 @@ public sealed class StoriesController : ControllerBase
             var allAcquiredVocabulary = acquiredVocabulary.Concat(previousChapterWords).ToList();
 
             var generateStopwatch = Stopwatch.StartNew();
-            var story = await _generator.GenerateAsync(
-                // The account's language wins over whatever the client
-                // sends: chapters are always written in the language the
-                // user is learning, with definitions in their UI language.
-                knowledge with { TargetLanguage = LearningLanguages.EnglishNameOf(user.LearningLanguage) ?? knowledge.TargetLanguage },
-                user.LearningLanguage,
-                storyEntity?.CurrentSummary,
-                allAcquiredVocabulary,
-                acquiredGrammar,
-                LearningLanguages.EnglishNameOf(user.Language) ?? "English",
-                storyEntity?.StoryState,
-                Domain.StoryGenres.Normalize(user.PreferredGenre),
-                cancellationToken);
+            // The account's language wins over whatever the client sends:
+            // chapters are always written in the language the user is
+            // learning, with definitions in their UI language. Format and
+            // genre come from the active learning profile (per language).
+            var knowledgeForModel = knowledge with { TargetLanguage = LearningLanguages.EnglishNameOf(user.LearningLanguage) ?? knowledge.TargetLanguage };
+            var definitionLanguage = LearningLanguages.EnglishNameOf(user.Language) ?? "English";
+            var genre = Domain.StoryGenres.Normalize(learningProfile.PreferredGenre);
+            var format = Domain.StoryFormats.Normalize(learningProfile.PreferredFormat);
+
+            GeneratedStory? story = null;
+            ComicStrip? comic = null;
+            string title;
+            string content;
+            string? comicJson = null;
+            string summary;
+            IReadOnlyList<NewWordDefinition> newWords;
+            IReadOnlyList<WordGloss> wordGlosses;
+            StoryState storyState;
+
+            if (format == "comic")
+            {
+                comic = await _generator.GenerateComicAsync(
+                    knowledgeForModel,
+                    user.LearningLanguage,
+                    storyEntity?.CurrentSummary,
+                    allAcquiredVocabulary,
+                    acquiredGrammar,
+                    definitionLanguage,
+                    storyEntity?.StoryState,
+                    genre,
+                    cancellationToken);
+                title = comic.Title;
+                // The chapter content is the dialogue transcript, so the
+                // word-highlighting logic works unchanged; the panel layout
+                // lives in the comic JSON.
+                content = string.Join("\n", comic.Panels.SelectMany(panel => panel.Lines.Select(line => line.Text)));
+                comicJson = JsonSerializer.Serialize(comic, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+                summary = comic.Summary;
+                newWords = comic.NewWords;
+                wordGlosses = comic.WordGlosses;
+                storyState = comic.StoryState;
+            }
+            else
+            {
+                story = await _generator.GenerateAsync(
+                    knowledgeForModel,
+                    user.LearningLanguage,
+                    storyEntity?.CurrentSummary,
+                    allAcquiredVocabulary,
+                    acquiredGrammar,
+                    definitionLanguage,
+                    storyEntity?.StoryState,
+                    genre,
+                    cancellationToken);
+                title = story.Title;
+                content = story.Story;
+                summary = story.Summary;
+                newWords = story.NewWords;
+                wordGlosses = story.WordGlosses;
+                storyState = story.StoryState;
+            }
 
             if (storyEntity == null)
             {
@@ -153,7 +223,7 @@ public sealed class StoriesController : ControllerBase
                 {
                     Id = Guid.NewGuid(),
                     LearningProfileId = learningProfile.Id,
-                    Title = story.Title,
+                    Title = title,
                     CurrentSummary = null
                 };
                 _dbContext.Stories.Add(storyEntity);
@@ -173,9 +243,9 @@ public sealed class StoriesController : ControllerBase
             // The model recaps the chapter in the summary field so the next
             // generation continues from a real recap; the truncation is only
             // a fallback if the model ever returns an empty summary.
-            var summary = !string.IsNullOrWhiteSpace(story.Summary)
-                ? story.Summary
-                : story.Story.Length > 200 ? story.Story[..200] + "..." : story.Story;
+            summary = !string.IsNullOrWhiteSpace(summary)
+                ? summary
+                : content.Length > 200 ? content[..200] + "..." : content;
 
             // Create chapter (the generated title is this chapter's own title;
             // the story-level title stays the one chosen for chapter 1)
@@ -184,8 +254,9 @@ public sealed class StoriesController : ControllerBase
                 Id = Guid.NewGuid(),
                 StoryId = storyEntity.Id,
                 ChapterNumber = nextChapterNumber,
-                Title = story.Title,
-                Content = story.Story,
+                Title = title,
+                Content = content,
+                Comic = comicJson,
                 ResultingSummary = summary,
                 CreatedAt = DateTimeOffset.UtcNow
             };
@@ -194,7 +265,7 @@ public sealed class StoriesController : ControllerBase
             // The words this chapter introduced (blue underline), for the
             // dotted-underline feature on the reading page.
             var position = 0;
-            foreach (var newWord in story.NewWords)
+            foreach (var newWord in newWords)
             {
                 _dbContext.ChapterNewWords.Add(new Domain.ChapterNewWord
                 {
@@ -251,15 +322,15 @@ public sealed class StoriesController : ControllerBase
             // Word-level glosses from the model beat phrase translations
             // ("bor" -> "live" rather than "I live in Solna").
             var glossByWord = new Dictionary<string, string>(StringComparer.Ordinal);
-            foreach (var gloss in story.WordGlosses)
+            foreach (var gloss in wordGlosses)
             {
                 glossByWord.TryAdd(gloss.Word.ToLowerInvariant(), gloss.Gloss);
             }
 
             var underlinedWords = new HashSet<string>(
-                story.NewWords.Select(entry => entry.Word.ToLowerInvariant()),
+                newWords.Select(entry => entry.Word.ToLowerInvariant()),
                 StringComparer.Ordinal);
-            foreach (var word in StoryWordChecker.Tokenize(story.Story).Distinct())
+            foreach (var word in StoryWordChecker.Tokenize(content).Distinct())
             {
                 // Nothing to show without a definition.
                 var definition = glossByWord.TryGetValue(word, out var gloss)
@@ -323,14 +394,14 @@ public sealed class StoriesController : ControllerBase
             // and plot consistent across chapters.
             storyEntity.CurrentSummary = summary;
             storyEntity.StoryState = JsonSerializer.Serialize(
-                story.StoryState,
+                storyState,
                 new JsonSerializerOptions(JsonSerializerDefaults.Web));
 
             await _dbContext.SaveChangesAsync(cancellationToken);
 
             // The chapter number lets the client redirect straight to the
             // new chapter instead of re-fetching the whole list.
-            return Ok(new GenerateChapterResponse(nextChapterNumber, story));
+            return Ok(new GenerateChapterResponse(nextChapterNumber, story, comic));
         }
         catch (HttpRequestException ex) when (ex.StatusCode != null && IsTransientError(ex.StatusCode.Value))
         {
@@ -349,6 +420,27 @@ public sealed class StoriesController : ControllerBase
                 Title = "Mistral API error",
                 Detail = ex.Message,
                 Status = statusCode
+            });
+        }
+        catch (OperationCanceledException) when (budgetCts.IsCancellationRequested)
+        {
+            _logger.LogWarning("Chapter generation exceeded the {Budget}s budget", budgetSeconds);
+            return StatusCode(503, new ProblemDetails
+            {
+                Title = "Generation timed out",
+                Detail = "The chapter took too long to generate this time. Please try again.",
+                Status = 503
+            });
+        }
+        catch (JsonException)
+        {
+            // A malformed or truncated model answer (e.g. cut off by the
+            // output cap): retryable, not a server bug.
+            return StatusCode(503, new ProblemDetails
+            {
+                Title = "Malformed AI response",
+                Detail = "Mistral returned a malformed response. Please try again.",
+                Status = 503
             });
         }
     }
@@ -404,11 +496,176 @@ public sealed class StoriesController : ControllerBase
                 c.StoryTitle,
                 c.Chapter.Title ?? c.StoryTitle,
                 c.Chapter.Content,
+                c.Chapter.Comic,
+                c.Chapter.ComicImageStatus,
                 wordsByChapter.TryGetValue(c.Chapter.Id, out var newWords) ? newWords : [],
                 c.Chapter.CreatedAt))
             .ToList();
 
         return Ok(new StoryChaptersResponse(response));
+    }
+
+    /// <summary>
+    /// The drawn comic-strip panels of a chapter: 200 with a JSON array of
+    /// PNG data URLs in reading order once drawn, 202 while it is being
+    /// drawn (or not started yet), 404 when the chapter does not exist or
+    /// is not a comic.
+    /// </summary>
+    [HttpGet("chapters/{chapterNumber:int}/comic-image")]
+    public async Task<IActionResult> GetComicImageAsync(int chapterNumber, CancellationToken cancellationToken)
+    {
+        var chapter = await GetOwnedComicChapterAsync(chapterNumber, cancellationToken);
+        if (chapter == null)
+        {
+            return NotFound(new ProblemDetails
+            {
+                Title = "No comic chapter",
+                Detail = $"Chapter {chapterNumber} does not exist or is not a comic."
+            });
+        }
+
+        if (chapter.ComicImage != null)
+        {
+            var panels = JsonSerializer.Deserialize<List<string>>(chapter.ComicImage) ?? [];
+            return Ok(new
+            {
+                panels = panels.Select(panel =>
+                {
+                    // Mistral serves JPEG or PNG depending on the run: sniff the magic bytes.
+                    var bytes = Convert.FromBase64String(panel);
+                    var mime = bytes.Length > 1 && bytes[0] == 0x89 ? "image/png" : "image/jpeg";
+                    return $"data:{mime};base64,{panel}";
+                }).ToList()
+            });
+        }
+
+        return StatusCode(202, new { status = chapter.ComicImageStatus ?? "not-started" });
+    }
+
+    /// <summary>
+    /// Starts rendering the chapter's comic-strip image in the background
+    /// (idempotent: a chapter already pending or ready is not re-rendered).
+    /// Image generation takes far longer than the load balancer's idle
+    /// timeout allows, so it never runs inside the request itself; the
+    /// client polls GET until it answers 200.
+    /// </summary>
+    [HttpPost("chapters/{chapterNumber:int}/comic-image")]
+    public async Task<IActionResult> StartComicImageAsync(int chapterNumber, CancellationToken cancellationToken)
+    {
+        var chapter = await GetOwnedComicChapterAsync(chapterNumber, cancellationToken);
+        if (chapter == null)
+        {
+            return NotFound(new ProblemDetails
+            {
+                Title = "No comic chapter",
+                Detail = $"Chapter {chapterNumber} does not exist or is not a comic."
+            });
+        }
+
+        if (chapter.ComicImage != null)
+        {
+            return StatusCode(202, new { status = Domain.ComicImageStatuses.Ready });
+        }
+
+        if (chapter.ComicImageStatus != Domain.ComicImageStatuses.Pending)
+        {
+            chapter.ComicImageStatus = Domain.ComicImageStatuses.Pending;
+            await _dbContext.SaveChangesAsync(cancellationToken);
+            StartBackgroundRender(chapter.Id);
+        }
+
+        return StatusCode(202, new { status = Domain.ComicImageStatuses.Pending });
+    }
+
+    /// <summary>Loads one of the current user's chapters, but only when it is
+    /// a comic chapter (null otherwise, which the endpoints answer 404).</summary>
+    private async Task<Domain.StoryChapter?> GetOwnedComicChapterAsync(int chapterNumber, CancellationToken cancellationToken)
+    {
+        var userId = await _currentAppUser.GetUserIdAsync();
+
+        var user = await _dbContext.AppUsers
+            .FirstOrDefaultAsync(u => u.Id == userId, cancellationToken);
+        if (user?.LearningLanguage == null)
+        {
+            return null;
+        }
+
+        return await (
+            from story in _dbContext.Stories
+            join profile in _dbContext.LearningProfiles on story.LearningProfileId equals profile.Id
+            join chapter in _dbContext.StoryChapters on story.Id equals chapter.StoryId
+            where profile.UserId == userId
+                  && profile.LanguageCode == user.LearningLanguage
+                  && chapter.ChapterNumber == chapterNumber
+                  && chapter.Comic != null
+            select chapter
+        ).FirstOrDefaultAsync(cancellationToken);
+    }
+
+    private void StartBackgroundRender(Guid chapterId)
+    {
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                using var scope = _scopeFactory.CreateScope();
+                var db = scope.ServiceProvider.GetRequiredService<VocabulaDbContext>();
+
+                var chapter = await db.StoryChapters
+                    .FirstOrDefaultAsync(c => c.Id == chapterId);
+                if (chapter?.Comic == null)
+                {
+                    return;
+                }
+
+                var comic = JsonSerializer.Deserialize<ComicStrip>(
+                    chapter.Comic, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+                if (comic == null)
+                {
+                    throw new InvalidOperationException("Stored comic JSON could not be parsed.");
+                }
+
+                var storyInfo = await (
+                    from story in db.Stories
+                    join profile in db.LearningProfiles on story.LearningProfileId equals profile.Id
+                    where story.Id == chapter.StoryId
+                    select new { profile.LanguageCode, profile.PreferredGenre }
+                ).FirstOrDefaultAsync();
+
+                var panels = await _comicImageRenderer.RenderPanelsAsync(
+                    comic,
+                    LearningLanguages.EnglishNameOf(storyInfo?.LanguageCode) ?? "the learned language",
+                    storyInfo?.PreferredGenre);
+
+                chapter.ComicImage = JsonSerializer.Serialize(
+                    panels.Select(Convert.ToBase64String).ToList(),
+                    new JsonSerializerOptions(JsonSerializerDefaults.Web));
+                chapter.ComicImageStatus = Domain.ComicImageStatuses.Ready;
+                await db.SaveChangesAsync();
+                _logger.LogInformation(
+                    "Comic strip rendered for chapter {ChapterId} ({Panels} panels, {Bytes} bytes)",
+                    chapterId, panels.Count, panels.Sum(p => p.Length));
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Comic strip rendering failed for chapter {ChapterId}", chapterId);
+                try
+                {
+                    using var scope = _scopeFactory.CreateScope();
+                    var db = scope.ServiceProvider.GetRequiredService<VocabulaDbContext>();
+                    var chapter = await db.StoryChapters.FirstOrDefaultAsync(c => c.Id == chapterId);
+                    if (chapter != null)
+                    {
+                        chapter.ComicImageStatus = Domain.ComicImageStatuses.Failed;
+                        await db.SaveChangesAsync();
+                    }
+                }
+                catch (Exception saveEx)
+                {
+                    _logger.LogError(saveEx, "Could not mark comic image of chapter {ChapterId} as failed", chapterId);
+                }
+            }
+        });
     }
 
     private static bool IsTransientError(HttpStatusCode? statusCode)
@@ -426,13 +683,15 @@ public sealed class StoriesController : ControllerBase
     }
 }
 
-public sealed record GenerateChapterResponse(int ChapterNumber, GeneratedStory Story);
+public sealed record GenerateChapterResponse(int ChapterNumber, GeneratedStory? Story, ComicStrip? Comic);
 
 public sealed record StoryChapterResponse(
     int ChapterNumber,
     string StoryTitle,
     string Title,
     string Content,
+    string? Comic,
+    string? ComicImageStatus,
     IReadOnlyList<NewWordDefinition> NewWords,
     DateTimeOffset CreatedAt);
 

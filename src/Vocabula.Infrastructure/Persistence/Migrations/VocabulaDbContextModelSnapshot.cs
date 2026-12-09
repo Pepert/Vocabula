@@ -63,11 +63,6 @@ namespace Vocabula.Infrastructure.Persistence.Migrations
                         .HasColumnType("character varying(320)")
                         .HasColumnName("normalized_email");
 
-                    b.Property<string>("PreferredGenre")
-                        .HasMaxLength(16)
-                        .HasColumnType("character varying(16)")
-                        .HasColumnName("preferred_genre");
-
                     b.HasKey("Id");
 
                     b.HasIndex("NormalizedEmail")
@@ -178,6 +173,16 @@ namespace Vocabula.Infrastructure.Persistence.Migrations
                         .HasColumnType("character varying(10)")
                         .HasColumnName("language_code");
 
+                    b.Property<string>("PreferredFormat")
+                        .HasMaxLength(8)
+                        .HasColumnType("character varying(8)")
+                        .HasColumnName("preferred_format");
+
+                    b.Property<string>("PreferredGenre")
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasColumnName("preferred_genre");
+
                     b.Property<Guid>("UserId")
                         .HasColumnType("uuid")
                         .HasColumnName("user_id");
@@ -260,6 +265,19 @@ namespace Vocabula.Infrastructure.Persistence.Migrations
                     b.Property<int>("ChapterNumber")
                         .HasColumnType("integer")
                         .HasColumnName("chapter_number");
+
+                    b.Property<string>("Comic")
+                        .HasColumnType("text")
+                        .HasColumnName("comic");
+
+                    b.Property<string>("ComicImage")
+                        .HasColumnType("text")
+                        .HasColumnName("comic_image");
+
+                    b.Property<string>("ComicImageStatus")
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasColumnName("comic_image_status");
 
                     b.Property<string>("Content")
                         .IsRequired()

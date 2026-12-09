@@ -20,11 +20,11 @@ public sealed class StoryGeneratorTests
 
     private sealed class RecordingMistralClient : IMistralClient
     {
-        private readonly Queue<GeneratedStory> _responses = new();
+        private readonly Queue<object> _responses = new();
 
         public List<object> Requests { get; } = [];
 
-        public void Enqueue(GeneratedStory response) => _responses.Enqueue(response);
+        public void Enqueue(object response) => _responses.Enqueue(response);
 
         public Task<T> SendAsync<T>(
             object request,
@@ -34,7 +34,13 @@ public sealed class StoryGeneratorTests
         {
             Requests.Add(request);
 
-            return Task.FromResult((T)(object)_responses.Dequeue());
+            var response = _responses.Dequeue();
+            if (response is Exception exception)
+            {
+                throw exception;
+            }
+
+            return Task.FromResult((T)response);
         }
     }
 
@@ -240,6 +246,185 @@ public sealed class StoryGeneratorTests
         Assert.DoesNotContain("Story state so far", content);
         // First chapter: the model must create the state from the chapter.
         Assert.Contains("If no story state is supplied (first chapter), create it", content);
+    }
+
+    [Fact]
+    public async Task GenerateComicAsync_PromptAsksForFourToSixPanels_AndCarriesGenre()
+    {
+        var client = new RecordingMistralClient();
+        client.Enqueue(ComicSample());
+        var generator = new StoryGenerator(client, "mistral-medium-latest");
+
+        await generator.GenerateComicAsync(Knowledge, "sv", genre: "romance", cancellationToken: default);
+
+        var content = ComicMessageContent(client);
+        Assert.Contains("COMIC FORMAT: 4 to 6 panels", content);
+        Assert.Contains("in the romance genre", content);
+        Assert.Contains("beginner COMIC STRIP", content);
+    }
+
+    [Fact]
+    public async Task GenerateComicAsync_SchemaConstrainsPanelsToFourToSix()
+    {
+        var client = new RecordingMistralClient();
+        client.Enqueue(ComicSample());
+        var generator = new StoryGenerator(client, "mistral-medium-latest");
+
+        await generator.GenerateComicAsync(Knowledge, "sv", cancellationToken: default);
+
+        var schema = JsonSerializer.SerializeToDocument(client.Requests[0])
+            .RootElement
+            .GetProperty("response_format")
+            .GetProperty("json_schema")
+            .GetProperty("schema");
+
+        Assert.Contains("panels", schema.GetProperty("required")
+            .EnumerateArray()
+            .Select(required => required.GetString()));
+        var panels = schema.GetProperty("properties").GetProperty("panels");
+        Assert.Equal(4, panels.GetProperty("minItems").GetInt32());
+        Assert.Equal(6, panels.GetProperty("maxItems").GetInt32());
+        var panel = panels.GetProperty("items").GetProperty("properties");
+        Assert.Contains("scene", panel.EnumerateObject().Select(p => p.Name).ToArray());
+        Assert.Contains("lines", panel.EnumerateObject().Select(p => p.Name).ToArray());
+    }
+
+    [Fact]
+    public async Task GenerateComicAsync_VerifiesNewWordCapOnTheDialogueTranscript()
+    {
+        var client = new RecordingMistralClient();
+        // "klockan" is outside the "hej" vocabulary and not a function word:
+        // the comic passes the cap only if the transcript is what gets checked.
+        client.Enqueue(new ComicStrip(
+            "Kapitel",
+            [new ComicPanel("🏠", [new ComicLine("Anna", "Hej! klockan.")]),
+             new ComicPanel("☕", [new ComicLine("Erik", "Hej!")])],
+            ["klockan"],
+            "Anna säger hej.",
+            [new NewWordDefinition("klockan", "the clock")],
+            [],
+            SampleState));
+        var generator = new StoryGenerator(client, "mistral-medium-latest");
+
+        var comic = await generator.GenerateComicAsync(Knowledge, "sv", cancellationToken: default);
+
+        Assert.Equal(["klockan"], comic.PotentiallyNewLanguage);
+        var word = Assert.Single(comic.NewWords);
+        Assert.Equal("klockan", word.Word);
+        Assert.Equal("the clock", word.Definition);
+        Assert.Equal(NewWordKinds.Ai, word.Kind);
+    }
+
+    [Fact]
+    public async Task GenerateComicAsync_OneSpeakerSayingAlmostEverything_TriggersRebalanceRewrite()
+    {
+        var client = new RecordingMistralClient();
+        // First answer: Anna says 4 of 5 lines - the rewrite must be requested.
+        client.Enqueue(new ComicStrip(
+            "Hej",
+            [new ComicPanel("🏠", [new ComicLine("Anna", "Hej!"), new ComicLine("Anna", "Jag heter Anna.")]),
+             new ComicPanel("☕", [new ComicLine("Anna", "Vill du ha kaffe?"), new ComicLine("Anna", "Jag med."),
+                               new ComicLine("Erik", "Ja!")])],
+            [],
+            "Anna säger hej.",
+            [],
+            [],
+            SampleState));
+        client.Enqueue(ComicSample());
+        var generator = new StoryGenerator(client, "mistral-medium-latest");
+
+        var comic = await generator.GenerateComicAsync(Knowledge, "sv", cancellationToken: default);
+
+        Assert.Equal(2, client.Requests.Count);
+        var second = JsonSerializer.SerializeToDocument(client.Requests[1]);
+        var messages = second.RootElement.GetProperty("messages").EnumerateArray().ToList();
+        var feedback = messages.Last(m => m.GetProperty("role").GetString() == "user")
+            .GetProperty("content").GetString()!;
+        Assert.Contains("Rebalance", feedback);
+        Assert.Contains("Anna", feedback);
+        Assert.Single(comic.Panels);
+    }
+
+    [Fact]
+    public async Task GenerateComicAsync_BalancedSpeakers_NoRewriteRequested()
+    {
+        var client = new RecordingMistralClient();
+        client.Enqueue(new ComicStrip(
+            "Hej",
+            [new ComicPanel("🏠", [new ComicLine("Anna", "Hej!"), new ComicLine("Erik", "Hej!")]),
+             new ComicPanel("☕", [new ComicLine("Anna", "Vad heter du?"), new ComicLine("Erik", "Erik.")])],
+            [],
+            "Anna och Erik säger hej.",
+            [],
+            [],
+            SampleState));
+        var generator = new StoryGenerator(client, "mistral-medium-latest");
+
+        await generator.GenerateComicAsync(Knowledge, "sv", cancellationToken: default);
+
+        Assert.Single(client.Requests);
+    }
+
+    [Fact]
+    public async Task Generate_CapsMaxTokens_SoLargeAnswersWithinTheAlbTimeout()
+    {
+        // Without a cap, mistral-large runs away on full chapter prompts
+        // (measured 56 s vs 9-13 s capped) and the request 504s.
+        var client = new RecordingMistralClient();
+        client.Enqueue(ValidStory());
+        var generator = new StoryGenerator(client, "mistral-large-latest");
+        await generator.GenerateAsync(Knowledge, "sv", cancellationToken: default);
+        var storyRequest = JsonSerializer.SerializeToDocument(client.Requests[0]).RootElement;
+        Assert.Equal(4096, storyRequest.GetProperty("max_tokens").GetInt32());
+
+        var comicClient = new RecordingMistralClient();
+        comicClient.Enqueue(ComicSample());
+        var comicGenerator = new StoryGenerator(comicClient, "mistral-large-latest");
+        await comicGenerator.GenerateComicAsync(Knowledge, "sv", cancellationToken: default);
+        var comicRequest = JsonSerializer.SerializeToDocument(comicClient.Requests[0]).RootElement;
+        Assert.Equal(6144, comicRequest.GetProperty("max_tokens").GetInt32());
+    }
+
+    [Fact]
+    public async Task GenerateComicAsync_MalformedJsonAnswer_RetriesWithRecoveryNudge()
+    {
+        var client = new RecordingMistralClient();
+        // First answer arrives truncated/malformed (as mistral-large used to
+        // produce under its reasoning budget): the generator must not fail,
+        // it asks once more for the complete JSON.
+        client.Enqueue(new System.Text.Json.JsonException("truncated"));
+        client.Enqueue(ComicSample());
+        var generator = new StoryGenerator(client, "mistral-medium-latest");
+
+        var comic = await generator.GenerateComicAsync(Knowledge, "sv", cancellationToken: default);
+
+        Assert.Equal(2, client.Requests.Count);
+        var second = JsonSerializer.SerializeToDocument(client.Requests[1]);
+        var lastUser = second.RootElement.GetProperty("messages").EnumerateArray()
+            .Last(m => m.GetProperty("role").GetString() == "user")
+            .GetProperty("content").GetString()!;
+        Assert.Contains("COMPLETE JSON", lastUser);
+        Assert.Single(comic.Panels);
+    }
+
+    private static ComicStrip ComicSample() => new(
+        "Hej",
+        [new ComicPanel("🏠", [new ComicLine("Anna", "Hej!")])],
+        [],
+        "Anna säger hej.",
+        [],
+        [],
+        SampleState);
+
+    // The first user message (a system message precedes it): prompt assertions target it.
+    private static string ComicMessageContent(RecordingMistralClient client)
+    {
+        var document = JsonSerializer.SerializeToDocument(client.Requests[0]);
+        return document.RootElement.GetProperty("messages")
+            .EnumerateArray()
+            .First(message => message.GetProperty("role").GetString() == "user")
+            .GetProperty("content")
+            .GetString()!;
     }
 
     [Fact]

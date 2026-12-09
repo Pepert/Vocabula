@@ -113,6 +113,29 @@ public sealed class MistralClientTests
         };
     }
 
+    [Fact]
+    public async Task SendAsync_ArrayContentParts_ConcatenatesText()
+    {
+        // Some models return message.content as an array of parts instead
+        // of a plain string (this caused 500s in prod).
+        var handler = new RecordingHandler(ContentPartsResponse(
+            "{\"targetLanguage\":\"Swedish\",\"sourceSummary\":\"te", "st\"}"));
+        using var httpClient = new HttpClient(handler)
+        {
+            BaseAddress = new Uri("https://api.mistral.ai/")
+        };
+        var client = new MistralClient(httpClient, "test-key");
+        var jsonOptions = new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web)
+        {
+            PropertyNameCaseInsensitive = true
+        };
+
+        var result = await client.SendAsync<NotebookKnowledge>(new { }, jsonOptions, cancellationToken: default);
+
+        Assert.Equal("Swedish", result.TargetLanguage);
+        Assert.Equal("test", result.SourceSummary);
+    }
+
     private static HttpResponseMessage CompletionResponse(string content)
     {
         var responseBody = System.Text.Json.JsonSerializer.Serialize(new
@@ -120,6 +143,22 @@ public sealed class MistralClientTests
             choices = new[]
             {
                 new { message = new { content } }
+            }
+        });
+
+        return new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(responseBody, Encoding.UTF8, "application/json")
+        };
+    }
+
+    private static HttpResponseMessage ContentPartsResponse(params string[] parts)
+    {
+        var responseBody = System.Text.Json.JsonSerializer.Serialize(new
+        {
+            choices = new[]
+            {
+                new { message = new { content = parts.Select(p => new { type = "text", text = p }).ToArray() } }
             }
         });
 

@@ -30,6 +30,17 @@ public sealed class StoryChapterConfiguration : IEntityTypeConfiguration<StoryCh
             .HasColumnName("content")
             .IsRequired();
 
+        builder.Property(c => c.Comic)
+            .HasColumnName("comic");
+
+        builder.Property(c => c.ComicImage)
+            .HasColumnName("comic_image")
+            .HasColumnType("text");
+
+        builder.Property(c => c.ComicImageStatus)
+            .HasColumnName("comic_image_status")
+            .HasMaxLength(16);
+
         builder.Property(c => c.ResultingSummary)
             .HasColumnName("resulting_summary");
 

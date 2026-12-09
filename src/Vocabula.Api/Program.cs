@@ -58,12 +58,35 @@ builder.Services.AddSingleton<INotebookKnowledgeExtractor>(_ =>
         "mistral-small-latest"));
 
 // The generator needs stronger instruction-following than the extractor:
-// it must respect the new-word cap and reuse the chapter recap, which
-// mistral-medium does far more reliably than small.
+// it must respect the new-word cap, write logical dialogue and reuse the
+// chapter recap. NOTE: mistral-large-latest is a reasoning model - it burns
+// the whole output budget on chain-of-thought (finish_reason=length, invalid
+// JSON, 35-55 s/call, measured), so medium is the right choice here for
+// reliable structured output within the ALB timeout.
 builder.Services.AddSingleton<IStoryGenerator>(_ =>
     new StoryGenerator(
         _.GetRequiredService<IMistralClient>(),
         "mistral-medium-latest"));
+
+// Comic strips are drawn as real images via Mistral's image_generation tool
+// (agents + conversations API). Rendering runs in the background and is not
+// bound by the load balancer's idle timeout, so its per-attempt timeout can
+// be much higher than the chat client's.
+builder.Services.AddSingleton<IComicImageRenderer>(_ =>
+{
+    var apiKey = Environment.GetEnvironmentVariable("MISTRAL_API_KEY");
+    if (string.IsNullOrWhiteSpace(apiKey))
+    {
+        throw new InvalidOperationException(
+            "MISTRAL_API_KEY environment variable is required but not set.");
+    }
+
+    return new ComicImageRenderer(
+        new HttpClient { BaseAddress = new Uri("https://api.mistral.ai/"), Timeout = TimeSpan.FromSeconds(90) },
+        apiKey,
+        "mistral-medium-latest",
+        _.GetRequiredService<ILogger<ComicImageRenderer>>());
+});
 
 builder.Services.AddDbContext<VocabulaDbContext>(options =>
     options.UseNpgsql(builder.Configuration.GetConnectionString("VocabulaDb")));

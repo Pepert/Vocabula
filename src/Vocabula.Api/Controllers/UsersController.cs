@@ -33,10 +33,10 @@ public sealed class UsersController : ControllerBase
     [HttpGet("me")]
     public async Task<ActionResult<CurrentUserResponse>> GetMeAsync(CancellationToken cancellationToken)
     {
-        var user = await GetUserAsync(cancellationToken);
-
         var userId = await _currentAppUser.GetUserIdAsync();
-        return Ok(new CurrentUserResponse(userId, user?.Language, user?.LearningLanguage, user?.PreferredGenre));
+        var user = await GetUserAsync(cancellationToken);
+        var profile = await GetActiveProfileAsync(user, cancellationToken);
+        return Ok(MeResponse(userId, user, profile));
     }
 
     /// <summary>
@@ -73,7 +73,8 @@ public sealed class UsersController : ControllerBase
         await _dbContext.SaveChangesAsync(cancellationToken);
 
         var userId = await _currentAppUser.GetUserIdAsync();
-        return Ok(new CurrentUserResponse(userId, user.Language, user.LearningLanguage, user.PreferredGenre));
+        var profile = await GetActiveProfileAsync(user, cancellationToken);
+        return Ok(MeResponse(userId, user, profile));
     }
 
     /// <summary>
@@ -107,11 +108,70 @@ public sealed class UsersController : ControllerBase
             });
         }
 
-        user.PreferredGenre = request.PreferredGenre;
+        var profile = await RequireActiveProfileAsync(user, cancellationToken);
+        if (profile == null)
+        {
+            return BadRequest(new ProblemDetails
+            {
+                Title = "Learning language not chosen",
+                Detail = "Choose the language you are learning first.",
+                Status = 400
+            });
+        }
+
+        profile.PreferredGenre = request.PreferredGenre;
         await _dbContext.SaveChangesAsync(cancellationToken);
 
         var userId = await _currentAppUser.GetUserIdAsync();
-        return Ok(new CurrentUserResponse(userId, user.Language, user.LearningLanguage, user.PreferredGenre));
+        return Ok(MeResponse(userId, user, profile));
+    }
+
+    /// <summary>
+    /// Sets the preferred chapter format (story or comic) for the active
+    /// learning language. null resets to the default (story).
+    /// </summary>
+    [HttpPatch("me/format")]
+    public async Task<ActionResult<CurrentUserResponse>> UpdatePreferredFormatAsync(
+        [FromBody] UpdatePreferredFormatRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (request.PreferredFormat is not null && !StoryFormats.IsValid(request.PreferredFormat))
+        {
+            return BadRequest(new ProblemDetails
+            {
+                Title = "Unsupported format",
+                Detail = $"PreferredFormat must be one of: {string.Join(", ", StoryFormats.All)}.",
+                Status = 400
+            });
+        }
+
+        var user = await GetUserAsync(cancellationToken);
+        if (user == null)
+        {
+            return NotFound(new ProblemDetails
+            {
+                Title = "User not found",
+                Detail = "The authenticated user has no account record yet.",
+                Status = 404
+            });
+        }
+
+        var profile = await RequireActiveProfileAsync(user, cancellationToken);
+        if (profile == null)
+        {
+            return BadRequest(new ProblemDetails
+            {
+                Title = "Learning language not chosen",
+                Detail = "Choose the language you are learning first.",
+                Status = 400
+            });
+        }
+
+        profile.PreferredFormat = request.PreferredFormat;
+        await _dbContext.SaveChangesAsync(cancellationToken);
+
+        var userId = await _currentAppUser.GetUserIdAsync();
+        return Ok(MeResponse(userId, user, profile));
     }
 
     /// <summary>
@@ -147,10 +207,28 @@ public sealed class UsersController : ControllerBase
         }
 
         user.LearningLanguage = request.LearningLanguage;
+
+        // The profile is created here (not at first upload) so that
+        // per-language preferences (genre, format) have a row to live on
+        // from the moment the language is chosen.
+        var profile = await _dbContext.LearningProfiles
+            .FirstOrDefaultAsync(p => p.UserId == user.Id && p.LanguageCode == user.LearningLanguage, cancellationToken);
+        if (profile == null)
+        {
+            profile = new LearningProfile
+            {
+                Id = Guid.NewGuid(),
+                UserId = user.Id,
+                LanguageCode = user.LearningLanguage,
+                CreatedAt = DateTimeOffset.UtcNow
+            };
+            _dbContext.LearningProfiles.Add(profile);
+        }
+
         await _dbContext.SaveChangesAsync(cancellationToken);
 
         var userId = await _currentAppUser.GetUserIdAsync();
-        return Ok(new CurrentUserResponse(userId, user.Language, user.LearningLanguage, user.PreferredGenre));
+        return Ok(MeResponse(userId, user, profile));
     }
 
     /// <summary>
@@ -204,6 +282,22 @@ public sealed class UsersController : ControllerBase
         return NoContent();
     }
 
+    private async Task<LearningProfile?> GetActiveProfileAsync(AppUser? user, CancellationToken cancellationToken)
+    {
+        if (user?.LearningLanguage == null)
+        {
+            return null;
+        }
+        return await _dbContext.LearningProfiles
+            .FirstOrDefaultAsync(p => p.UserId == user.Id && p.LanguageCode == user.LearningLanguage, cancellationToken);
+    }
+
+    private Task<LearningProfile?> RequireActiveProfileAsync(AppUser user, CancellationToken cancellationToken) =>
+        GetActiveProfileAsync(user, cancellationToken);
+
+    private static CurrentUserResponse MeResponse(Guid userId, AppUser? user, LearningProfile? profile) =>
+        new(userId, user?.Language, user?.LearningLanguage, profile?.PreferredGenre, profile?.PreferredFormat);
+
     private async Task<AppUser?> GetUserAsync(CancellationToken cancellationToken)
     {
         var userId = await _currentAppUser.GetUserIdAsync();
@@ -212,10 +306,17 @@ public sealed class UsersController : ControllerBase
     }
 }
 
-public sealed record CurrentUserResponse(Guid UserId, string? Language, string? LearningLanguage, string? PreferredGenre);
+public sealed record CurrentUserResponse(
+    Guid UserId,
+    string? Language,
+    string? LearningLanguage,
+    string? PreferredGenre,
+    string? PreferredFormat);
 
 public sealed record UpdateCurrentUserRequest(string? Language);
 
 public sealed record UpdateLearningLanguageRequest(string LearningLanguage);
 
 public sealed record UpdatePreferredGenreRequest(string? PreferredGenre);
+
+public sealed record UpdatePreferredFormatRequest(string? PreferredFormat);
