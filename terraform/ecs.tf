@@ -108,7 +108,7 @@ resource "aws_ecs_task_definition" "vocabula_api" {
   # in-memory JSON body; 10 images in parallel needs several hundred MB of
   # transient allocations and OOMed the 512 MB task (GC heap hard limit is
   # 75% of the container limit, so the crash fires even earlier).
-  memory                   = 2048
+  memory = 2048
   runtime_platform {
     cpu_architecture = "ARM64"
   }
@@ -152,6 +152,10 @@ resource "aws_ecs_task_definition" "vocabula_api" {
         {
           name      = "MISTRAL_API_KEY"
           valueFrom = "${aws_secretsmanager_secret.vocabula.arn}:MISTRAL_API_KEY::"
+        },
+        {
+          name      = "ANIFUSION_API_KEY"
+          valueFrom = "${aws_secretsmanager_secret.vocabula.arn}:ANIFUSION_API_KEY::"
         },
         {
           name      = "ConnectionStrings__VocabulaDb"

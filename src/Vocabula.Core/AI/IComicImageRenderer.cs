@@ -5,9 +5,8 @@ namespace Vocabula.Core.AI;
 public interface IComicImageRenderer
 {
     /// <summary>
-    /// Draws a comic chapter's panels as real images using Mistral's
-    /// image_generation tool (agents + conversations API), one image per
-    /// panel, returned in reading order as PNG bytes.
+    /// Draws a comic chapter's panels as real images, one image per panel,
+    /// returned in reading order as image bytes.
     /// </summary>
     Task<IReadOnlyList<byte[]>> RenderPanelsAsync(
         ComicStrip comic,

@@ -10,6 +10,12 @@ variable "mistral_api_key" {
   sensitive   = true
 }
 
+variable "anifusion_api_key" {
+  description = "AniFusion API key for comic page generation. Stored in Secrets Manager and injected into the container by ECS."
+  type        = string
+  sensitive   = true
+}
+
 variable "db_username" {
   description = "RDS PostgreSQL master username."
   type        = string
