@@ -25,74 +25,60 @@ public sealed class AnifusionComicRendererTests
             new StoryState("Sara, Erik", "Stockholm", "Chapter 1."));
     }
 
-    private static AnifusionComicRenderer CreateRenderer(RoutingHandler handler, out HttpClient apiClient, out HttpClient publicClient)
+    private static AnifusionComicRenderer CreateRenderer(RoutingHandler handler)
     {
-        apiClient = new HttpClient(handler) { BaseAddress = new Uri("https://anifusion.ai/api/v1/") };
-        publicClient = new HttpClient(handler);
+        var apiClient = new HttpClient(handler) { BaseAddress = new Uri("https://anifusion.ai/api/v1/") };
+        var publicClient = new HttpClient(handler);
         return new AnifusionComicRenderer(apiClient, "anifusion-key", publicHttpClient: publicClient, pollInterval: Instant);
     }
 
     [Fact]
-    public async Task RenderPanelsAsync_RunsDraftEstimateGeneratePollFlow_AndDownloadsPanelsInOrder()
+    public async Task RenderPanelsAsync_SendsWholeChapterAsOneWebtoonPrompt_AndReturnsSinglePageImage()
     {
         var handler = new RoutingHandler();
-        var renderer = CreateRenderer(handler, out _, out _);
+        var renderer = CreateRenderer(handler);
 
         var images = await renderer.RenderPanelsAsync(SampleComic(2), "Swedish", "comedy");
 
-        Assert.Equal(2, images.Count);
-        Assert.All(images, image => Assert.True(image.Length > 0));
+        // One chapter = one tall page image.
+        var image = Assert.Single(images);
+        Assert.True(image.Length > 0);
 
-        // 1. Draft created with explicit panels, no AI planning fields.
-        var draft = handler.Requests.Single(r => r.Method == "POST" && r.Path == "comic-projects");
-        Assert.Contains("Bearer anifusion-key", draft.Authorization);
-        Assert.False(string.IsNullOrEmpty(draft.IdempotencyKey));
-        Assert.Contains("\"layout_id\":\"two-panel-wide\"", draft.Body);
-        Assert.Contains("\"format_id\":\"a4-page\"", draft.Body);
-        Assert.Contains("\"reading_order\":\"left-to-right\"", draft.Body);
-        Assert.DoesNotContain("dialogue_language", draft.Body);
-        Assert.Contains("\"client_panel_id\":\"p1\"", draft.Body);
-        Assert.Contains("Scen 1", draft.Body);
-        // exact dialogue, lettered by AniFusion (decoded, regardless of JSON escaping)
-        using var draftJson = JsonDocument.Parse(draft.Body);
-        var firstDialogue = draftJson.RootElement.GetProperty("panels")[0].GetProperty("dialogue")[0].GetString();
-        Assert.Equal("Replik 1 åäö.", firstDialogue);
-        Assert.Contains("Sara, Erik", draft.Body);     // characters in the art prompt
-        Assert.Contains("Swedish", draft.Body);
+        // 1. Free estimate with the structured prompt, tall page size, right model.
+        var estimate = handler.Requests.Single(r => r.Method == "POST" && r.Path == "images/estimates");
+        Assert.Contains("Bearer anifusion-key", estimate.Authorization);
+        Assert.False(string.IsNullOrEmpty(estimate.IdempotencyKey));
+        Assert.Contains("\"model_id\":\"gpt-image-2.6-flare-low\"", estimate.Body);
+        Assert.Contains("\"width\":1024", estimate.Body);
+        Assert.Contains("\"height\":1536", estimate.Body);
+        using var estimateJson = JsonDocument.Parse(estimate.Body);
+        using var promptJson = JsonDocument.Parse(estimateJson.RootElement.GetProperty("prompt").GetString()!);
+        Assert.Equal("webtoon", promptJson.RootElement.GetProperty("layout").GetString());
+        Assert.Equal("Swedish", promptJson.RootElement.GetProperty("language").GetString());
+        Assert.Contains("comedy manga", promptJson.RootElement.GetProperty("style").GetString());
+        Assert.Contains("Sara, Erik", promptJson.RootElement.GetProperty("characters").GetString());
+        var panels = promptJson.RootElement.GetProperty("panels");
+        Assert.Equal(2, panels.GetArrayLength());
+        Assert.Equal("Scen 1", panels[0].GetProperty("scene").GetString());
+        Assert.Equal("Sara", panels[0].GetProperty("dialogue")[0].GetProperty("speaker").GetString());
+        Assert.Equal("Replik 1 åäö.", panels[0].GetProperty("dialogue")[0].GetProperty("text").GetString());
 
-        // 2. Estimate requested, then generation started echoing estimate_id + page_version.
-        Assert.Single(handler.Requests, r => r.Path.EndsWith("/generation-estimates"));
-        var start = handler.Requests.Single(r => r.Path.EndsWith("/generations"));
+        // 2. Generation started echoing the approved estimate.
+        var start = handler.Requests.Single(r => r.Method == "POST" && r.Path == "images");
         Assert.Contains("\"estimate_id\":\"est-1\"", start.Body);
-        Assert.Contains("\"page_version\":\"" + new string('a', 64) + "\"", start.Body);
-        Assert.Contains("\"max_credits\":7", start.Body);
+        Assert.Contains("\"max_credits\":10", start.Body);
 
-        // 3. Operation polled until succeeded, then one image per panel downloaded.
-        Assert.True(handler.Requests.Count(r => r.Method == "GET" && r.Path.StartsWith("operations/")) >= 2);
-        Assert.Equal(2, handler.Requests.Count(r => r.Method == "GET" && r.Path.StartsWith("img-")));
-    }
-
-    [Fact]
-    public async Task RenderPanelsAsync_MoreThanSixPanels_SplitsIntoMultiplePages()
-    {
-        var handler = new RoutingHandler();
-        var renderer = CreateRenderer(handler, out _, out _);
-
-        var images = await renderer.RenderPanelsAsync(SampleComic(7), "Swedish", null);
-
-        Assert.Equal(7, images.Count);
-        var drafts = handler.Requests.Where(r => r.Method == "POST" && r.Path == "comic-projects").ToList();
-        Assert.Equal(2, drafts.Count);
-        Assert.Contains("\"layout_id\":\"six-panel-grid\"", drafts[0].Body);
-        Assert.Contains("\"layout_id\":\"single-panel\"", drafts[1].Body);
-        Assert.Equal(7, handler.Requests.Count(r => r.Method == "GET" && r.Path.StartsWith("img-")));
+        // 3. Operation polled, image read, page downloaded.
+        Assert.Contains(handler.Requests, r => r.Method == "GET" && r.Path == "image-generations/op-1");
+        Assert.Single(handler.Requests, r => r.Method == "GET" && r.Path == "images/img-1");
+        Assert.Single(handler.Requests, r => r.Method == "GET" && r.Path == "page.png");
     }
 
     [Fact]
     public async Task RenderPanelsAsync_InsufficientCredits_ThrowsClearError()
     {
         var handler = new RoutingHandler { InsufficientCredits = true };
-        var renderer = CreateRenderer(handler, out _, out _);
+        var renderer = CreateRenderer(handler);
 
         var ex = await Assert.ThrowsAsync<InvalidOperationException>(
             () => renderer.RenderPanelsAsync(SampleComic(), "Swedish", null));
@@ -100,10 +86,10 @@ public sealed class AnifusionComicRendererTests
     }
 
     [Fact]
-    public async Task RenderPanelsAsync_OperationFails_ThrowsWithErrorCode()
+    public async Task RenderPanelsAsync_OperationFails_ThrowsWithError()
     {
         var handler = new RoutingHandler { OperationFails = true };
-        var renderer = CreateRenderer(handler, out _, out _);
+        var renderer = CreateRenderer(handler);
 
         var ex = await Assert.ThrowsAsync<InvalidOperationException>(
             () => renderer.RenderPanelsAsync(SampleComic(), "Swedish", null));
@@ -113,13 +99,13 @@ public sealed class AnifusionComicRendererTests
     [Fact]
     public async Task RenderPanelsAsync_TransientErrorOnStart_RetriesWithSameIdempotencyKey()
     {
-        var handler = new RoutingHandler { FailFirstGenerationStart = true };
-        var renderer = CreateRenderer(handler, out _, out _);
+        var handler = new RoutingHandler { FailFirstImageStart = true };
+        var renderer = CreateRenderer(handler);
 
         var images = await renderer.RenderPanelsAsync(SampleComic(), "Swedish", null);
 
-        Assert.Equal(2, images.Count);
-        var starts = handler.Requests.Where(r => r.Path.EndsWith("/generations")).ToList();
+        Assert.Single(images);
+        var starts = handler.Requests.Where(r => r.Method == "POST" && r.Path == "images").ToList();
         Assert.Equal(2, starts.Count);
         Assert.Equal(starts[0].IdempotencyKey, starts[1].IdempotencyKey);
     }
@@ -128,16 +114,12 @@ public sealed class AnifusionComicRendererTests
 
     private sealed class RoutingHandler : HttpMessageHandler
     {
-        private int _projectCount;
-        private int _operationCount;
-        private bool _failedFirstGenerationStart;
-        private readonly Dictionary<string, int> _pollCounts = new();
-        private readonly Dictionary<string, int> _pagePanelCounts = new(); // page id -> panel count
-        private readonly Dictionary<string, string> _operationPages = new(); // op id -> page id
+        private int _pollCount;
+        private bool _failedFirstImageStart;
 
         public bool InsufficientCredits { get; set; }
         public bool OperationFails { get; set; }
-        public bool FailFirstGenerationStart { get; set; }
+        public bool FailFirstImageStart { get; set; }
 
         public List<RecordedRequest> Requests { get; } = [];
 
@@ -160,58 +142,38 @@ public sealed class AnifusionComicRendererTests
                 Requests.Add(new RecordedRequest(request.Method.Method, path, body, auth, idempotencyKey));
             }
 
-            if (request.Method == HttpMethod.Post && path == "comic-projects")
+            if (request.Method == HttpMethod.Post && path == "images/estimates")
             {
-                var n = ++_projectCount;
-                var panelCount = JsonDocument.Parse(body).RootElement
-                    .GetProperty("panels").GetArrayLength();
-                var pageId = $"page-{n}";
-                _pagePanelCounts[pageId] = panelCount;
-                return Json("{\"project_id\":\"proj-" + n + "\",\"title\":\"Hej\",\"status\":\"draft\",\"page_count\":1," +
-                    "\"pages\":[{\"page_id\":\"" + pageId + "\",\"index\":0,\"panel_count\":" + panelCount + ",\"status\":\"planned\"}]," +
-                    "\"editor_url\":\"https://anifusion.ai/editor/proj-" + n + "\"}");
+                return Json("{\"estimate_id\":\"est-1\",\"model_id\":\"gpt-image-2.6-flare-low\",\"expected_credits\":10," +
+                    "\"has_sufficient_credits\":" + ((!InsufficientCredits) ? "true" : "false") + "," +
+                    "\"expires_at\":\"2026-12-10T00:00:00Z\"}");
             }
 
-            if (request.Method == HttpMethod.Post && path.EndsWith("/generation-estimates", StringComparison.Ordinal))
+            if (request.Method == HttpMethod.Post && path == "images")
             {
-                var pageId = path.Split('/')[3];
-                return Json($$"""{"estimate_id":"est-{{_projectCount}}","model_id":"flux-manga","panel_count":{{_pagePanelCounts[pageId]}},"expected_credits":7,"has_sufficient_credits":{{(!InsufficientCredits).ToString().ToLowerInvariant()}},"page_version":"{{new string('a', 64)}}","expires_at":"2026-12-10T00:00:00Z"}""");
+                if (FailFirstImageStart && !_failedFirstImageStart)
+                {
+                    _failedFirstImageStart = true;
+                    return Json("{\"error\":\"capacity_limited\"}", HttpStatusCode.TooManyRequests);
+                }
+                return Json("{\"operation_id\":\"op-1\",\"status\":\"queued\",\"model_id\":\"gpt-image-2.6-flare-low\"}",
+                    HttpStatusCode.Accepted);
             }
 
-            if (request.Method == HttpMethod.Post && path.EndsWith("/generations", StringComparison.Ordinal))
+            if (request.Method == HttpMethod.Get && path == "image-generations/op-1")
             {
-                if (FailFirstGenerationStart && !_failedFirstGenerationStart)
+                if (_pollCount++ == 0)
                 {
-                    _failedFirstGenerationStart = true;
-                    return Json("""{"error":"capacity_limited"}""", HttpStatusCode.TooManyRequests);
+                    return Json("{\"operation_id\":\"op-1\",\"status\":\"running\"}");
                 }
-                var n = ++_operationCount;
-                var pageId = path.Split('/')[3];
-                var operationId = $"op-{n}";
-                _operationPages[operationId] = pageId;
-                return Json($$"""{"operation_id":"{{operationId}}","status":"queued","project_id":"proj-{{n}}","page_id":"{{pageId}}","model_id":"flux-manga","expected_credits":7,"credit_ceiling":7,"charged_credits":0,"results":[],"items":[],"editor_url":null,"created_at":"2026-12-10T00:00:00Z","updated_at":"2026-12-10T00:00:00Z","completed_at":null}""", HttpStatusCode.Accepted);
+                return OperationFails
+                    ? Json("{\"operation_id\":\"op-1\",\"status\":\"failed\",\"error\":\"provider_error\"}")
+                    : Json("{\"operation_id\":\"op-1\",\"status\":\"succeeded\",\"image_id\":\"img-1\"}");
             }
 
-            if (request.Method == HttpMethod.Get && path.StartsWith("operations/", StringComparison.Ordinal))
+            if (request.Method == HttpMethod.Get && path == "images/img-1")
             {
-                var operationId = path["operations/".Length..];
-                _pollCounts.TryGetValue(operationId, out var polls);
-                _pollCounts[operationId] = polls + 1;
-
-                if (polls == 0)
-                {
-                    return Json($$"""{"operation_id":"{{operationId}}","status":"running","results":[],"items":[]}""");
-                }
-
-                if (OperationFails)
-                {
-                    return Json($$"""{"operation_id":"{{operationId}}","status":"failed","results":[],"items":[{"position":1,"panel_id":"p1","status":"failed","error_code":"provider_error"}]}""");
-                }
-
-                var panelCount = _pagePanelCounts[_operationPages[operationId]];
-                var results = string.Join(",", Enumerable.Range(1, panelCount)
-                    .Select(pos => $"{{\"panel_id\":\"p{pos}\",\"position\":{pos},\"asset_id\":\"asset-{pos}\",\"url\":\"https://files.test/img-{operationId}-{pos}.png\"}}"));
-                return Json("{\"operation_id\":\"" + operationId + "\",\"status\":\"succeeded\",\"results\":[" + results + "],\"items\":[]}");
+                return Json("{\"image_id\":\"img-1\",\"url\":\"https://files.test/page.png\"}");
             }
 
             if (request.Method == HttpMethod.Get && request.RequestUri!.Host == "files.test")

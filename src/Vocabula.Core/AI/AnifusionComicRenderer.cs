@@ -2,7 +2,6 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
-using System.Text.Json.Serialization;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Vocabula.Core.Models;
@@ -11,17 +10,22 @@ namespace Vocabula.Core.AI;
 
 /// <summary>
 /// Comic renderer backed by the AniFusion API (anifusion.ai, OpenAPI at
-/// /api/v1/openapi.json). AniFusion is purpose-built for comics: we create a
-/// comic draft with explicit panels (our script: scene, art prompt and the
-/// exact dialogue lines), then run one page-artwork generation per page.
-/// AniFusion lays out the panels AND letters the dialogue into speech bubbles,
-/// and returns one image URL per panel. Panels are grouped into pages of at
-/// most 6 (the largest layout preset), so a chapter becomes ceil(n/6) drafts.
+/// /api/v1/openapi.json). One chapter = ONE tall vertical page image: the
+/// whole chapter script is sent as a single structured prompt (layout
+/// "webtoon" + style + language + characters + panels with scene and
+/// dialogue per line) to a standalone text-to-image generation, so the page
+/// is drawn in one call - consistent characters and lettered speech bubbles
+/// across the whole chapter, no overlay needed. Flow: POST /images/estimates
+/// (free), POST /images with the approved estimate, poll
+/// GET /image-generations/{id}, read GET /images/{image_id} for the
+/// temporary display URL, download it.
 /// </summary>
 public sealed class AnifusionComicRenderer : IComicImageRenderer
 {
     private const int MaxAttempts = 3;
-    private const int MaxPanelsPerPage = 6;
+    private const string ModelId = "gpt-image-2.6-flare-low"; // GPT Image Flare Low, 10 credits/image
+    private const int PageWidth = 1024;
+    private const int PageHeight = 1536; // tall vertical page, allowed size for this model
 
     private static readonly TimeSpan DefaultPollInterval = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan DefaultOperationTimeout = TimeSpan.FromMinutes(8);
@@ -68,171 +72,143 @@ public sealed class AnifusionComicRenderer : IComicImageRenderer
             throw new ArgumentException("The comic has no panels to draw.", nameof(comic));
         }
 
-        var images = new List<byte[]>();
-        var chunks = comic.Panels
-            .Select((panel, index) => (panel, index))
-            .Chunk(MaxPanelsPerPage);
-
-        var pageNumber = 0;
-        foreach (var chunk in chunks)
+        // The whole chapter goes into one prompt, structured like the manual
+        // console test: layout/style/language/characters/panels. The dialogue
+        // is lettered into the bubbles by the model, exactly as written.
+        var prompt = JsonSerializer.Serialize(new
         {
-            pageNumber++;
-            var pageImages = await RenderPageAsync(
-                comic, chunk.ToList(), pageNumber, targetLanguage, genre, cancellationToken);
-            images.AddRange(pageImages);
-        }
-
-        _logger.LogInformation(
-            "AniFusion drew {Panels} panel(s) in {Pages} page request(s), {Bytes} bytes",
-            images.Count, pageNumber, images.Sum(i => i.Length));
-        return images;
-    }
-
-    private async Task<List<byte[]>> RenderPageAsync(
-        ComicStrip comic,
-        List<(ComicPanel panel, int index)> chunk,
-        int pageNumber,
-        string targetLanguage,
-        string? genre,
-        CancellationToken cancellationToken)
-    {
-        // 1. Create the draft with our explicit panels (no AI planning, no
-        //    dialogue_language: our lettering is preserved as supplied).
-        var draft = new
-        {
-            title = chunk.Count < comic.Panels.Count
-                ? $"{comic.Title} - part {pageNumber}"
-                : comic.Title,
-            format_id = "a4-page",
-            reading_order = "left-to-right",
-            layout_id = LayoutFor(chunk.Count),
-            panels = chunk.Select(c => new
+            layout = "webtoon",
+            style = GenreStyle(genre),
+            language = targetLanguage,
+            characters = $"{comic.StoryState.Characters}. Setting: {comic.StoryState.Setting}.",
+            panels = comic.Panels.Select(panel => new
             {
-                client_panel_id = $"p{c.index + 1}",
-                description = c.panel.Scene,
-                prompt = BuildPrompt(comic, c.panel, targetLanguage, genre),
-                dialogue = c.panel.Lines.Select(l => l.Text).ToList(),
-                dialogue_line_kinds = c.panel.Lines.Select(_ => "speech").ToList()
+                scene = panel.Scene,
+                dialogue = panel.Lines.Select(line => new { speaker = line.Speaker, text = line.Text }).ToList()
             }).ToList()
-        };
+        }, JsonOptions);
 
-        var created = await SendAsync<DraftResponse>(
-            HttpMethod.Post, "comic-projects", draft, Guid.NewGuid().ToString(), cancellationToken);
-        if (created.Pages.Count == 0)
-        {
-            throw new InvalidOperationException("AniFusion returned a comic draft without pages.");
-        }
-        var page = created.Pages[0];
-
-        // 2. Estimate the credit cost (does not spend credits).
-        var estimate = await SendAsync<EstimateResponse>(
-            HttpMethod.Post,
-            $"comic-projects/{created.ProjectId}/pages/{page.PageId}/generation-estimates",
-            new { },
-            Guid.NewGuid().ToString(),
-            cancellationToken);
-        if (!estimate.HasSufficientCredits)
+        // 1. Free estimate of the credit cost.
+        var estimate = await SendAsync(
+            HttpMethod.Post, "images/estimates", new
+            {
+                operation = "text_to_image",
+                model_id = ModelId,
+                prompt,
+                width = PageWidth,
+                height = PageHeight
+            }, Guid.NewGuid().ToString(), cancellationToken);
+        var estimateId = RequiredString(estimate, "estimate_id");
+        var expectedCredits = estimate.RootElement.TryGetProperty("expected_credits", out var credits)
+            && credits.ValueKind == JsonValueKind.Number ? credits.GetInt32() : 0;
+        if (estimate.RootElement.TryGetProperty("has_sufficient_credits", out var sufficient)
+            && sufficient.ValueKind == JsonValueKind.False)
         {
             throw new InvalidOperationException(
-                $"AniFusion account has insufficient credits for a comic page (needs {estimate.ExpectedCredits}).");
+                $"AniFusion account has insufficient credits for a comic page (needs {expectedCredits}).");
         }
 
-        // 3. Start the artwork generation with the approved estimate.
-        var start = new
-        {
-            estimate_id = estimate.EstimateId,
-            page_version = estimate.PageVersion,
-            max_credits = estimate.ExpectedCredits
-        };
-        var operation = await SendAsync<OperationResponse>(
-            HttpMethod.Post,
-            $"comic-projects/{created.ProjectId}/pages/{page.PageId}/generations",
-            start,
-            Guid.NewGuid().ToString(),
-            cancellationToken);
+        // 2. Start the generation with the approved estimate.
+        var operation = await SendAsync(
+            HttpMethod.Post, "images", new
+            {
+                operation = "text_to_image",
+                model_id = ModelId,
+                prompt,
+                width = PageWidth,
+                height = PageHeight,
+                estimate_id = estimateId,
+                max_credits = Math.Max(expectedCredits, 1)
+            }, Guid.NewGuid().ToString(), cancellationToken);
+        var operationId = RequiredString(operation, "operation_id");
 
-        // 4. Poll the operation until it finishes, then download the panels.
-        var urls = await WaitForResultsAsync(operation.OperationId, cancellationToken);
-        var images = await Task.WhenAll(
-            urls.Select(url => _publicHttpClient.GetByteArrayAsync(url, cancellationToken)));
-        return images.ToList();
+        // 3. Poll the operation, then resolve the finished image's URL.
+        var imageUrl = await WaitForImageUrlAsync(operation, operationId, cancellationToken);
+        var image = await _publicHttpClient.GetByteArrayAsync(imageUrl, cancellationToken);
+        _logger.LogInformation(
+            "AniFusion drew a comic page for chapter '{Title}': {Bytes} bytes", comic.Title, image.Length);
+        return [image];
     }
 
-    private async Task<List<string>> WaitForResultsAsync(string operationId, CancellationToken cancellationToken)
+    private async Task<string> WaitForImageUrlAsync(
+        JsonDocument firstOperation, string operationId, CancellationToken cancellationToken)
     {
         var deadline = DateTime.UtcNow + _operationTimeout;
+        var operation = firstOperation;
 
         while (true)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var operation = await SendAsync<OperationResponse>(
-                HttpMethod.Get, $"operations/{operationId}", null, Guid.NewGuid().ToString(), cancellationToken);
+            var status = RequiredString(operation, "status");
 
-            switch (operation.Status)
+            switch (status)
             {
                 case "succeeded":
-                case "partially_succeeded":
-                    var urls = operation.Results
-                        .OrderBy(r => r.Position)
-                        .Select(r => r.Url)
-                        .ToList();
-                    if (urls.Count == 0)
+                {
+                    // The operation may carry the image id directly, or a URL.
+                    var directUrl = FindString(operation.RootElement, "url", "display_url", "image_url");
+                    if (directUrl != null)
                     {
-                        throw new InvalidOperationException("AniFusion finished but returned no panel images.");
+                        return directUrl;
                     }
-                    return urls;
-
+                    var imageId = RequiredString(operation, "image_id");
+                    var image = await SendAsync(HttpMethod.Get, $"images/{imageId}", null, Guid.NewGuid().ToString(), cancellationToken);
+                    var url = FindString(image.RootElement, "url", "display_url", "image_url");
+                    return url ?? throw new InvalidOperationException("AniFusion returned an image without a URL.");
+                }
                 case "failed":
                 case "cancelled":
-                    var errors = string.Join(", ", operation.Items
-                        .Where(i => i.ErrorCode != null)
-                        .Select(i => $"panel {i.Position}: {i.ErrorCode}"));
+                    var error = FindString(operation.RootElement, "error", "error_code", "message");
                     throw new InvalidOperationException(
-                        $"AniFusion generation {operation.Status} (operation {operationId}). {errors}".Trim());
+                        $"AniFusion image generation {status} (operation {operationId}). {error}".Trim());
             }
 
             if (DateTime.UtcNow >= deadline)
             {
                 throw new TimeoutException(
-                    $"AniFusion generation operation {operationId} did not finish within {_operationTimeout}.");
+                    $"AniFusion image generation operation {operationId} did not finish within {_operationTimeout}.");
             }
 
             await Task.Delay(_pollInterval, cancellationToken);
+            operation = await SendAsync(
+                HttpMethod.Get, $"image-generations/{operationId}", null, Guid.NewGuid().ToString(), cancellationToken);
         }
-    }
-
-    private static string BuildPrompt(
-        ComicStrip comic, ComicPanel panel, string targetLanguage, string? genre)
-    {
-        var style = GenreStyle(genre);
-        var speakerHints = string.Join(" ", panel.Lines.Select(line =>
-            $"{line.Speaker} speaks one line and the speech-bubble tail must point at {line.Speaker}."));
-        return $"{style}. Vertical webtoon panel. Scene: {panel.Scene}. " +
-               $"Setting: {comic.StoryState.Setting}. " +
-               $"Characters - keep their faces, hair, body and clothes IDENTICAL in every panel of this page: {comic.StoryState.Characters}. " +
-               $"{speakerHints} " +
-               $"Letter the dialogue EXACTLY as given, in {targetLanguage}, with correct spelling - no extra words, no typos.";
     }
 
     private static string GenreStyle(string? genre) => genre switch
     {
-        "adventure" => "Adventure manga style: dynamic action poses, vibrant colors, bold ink lines",
-        "horror"    => "Horror manga style: dark moody palette, dramatic shadows, bold ink lines",
-        "romance"   => "Romance manga style: soft warm pastel palette, tender mood, clean ink lines",
-        _           => "Comedy manga style: bright cheerful colors, exaggerated expressions, bold black ink outlines"
+        "adventure" => "adventure manga: dynamic action poses, vibrant colors, bold black ink outlines",
+        "horror"    => "horror manga: dark moody palette, dramatic shadows, bold black ink outlines",
+        "romance"   => "romance manga: soft warm pastel palette, tender mood, clean ink lines",
+        _           => "comedy manga: bright cheerful colors, exaggerated expressions, bold black ink outlines"
     };
 
-    private static string LayoutFor(int panelCount) => panelCount switch
+    private static string RequiredString(JsonDocument doc, string propertyName)
     {
-        1 => "single-panel",
-        2 => "two-panel-wide",
-        3 => "three-panel-strip",
-        4 => "four-panel-grid",
-        5 => "five-panel-balanced",
-        _ => "six-panel-grid"
-    };
+        if (doc.RootElement.TryGetProperty(propertyName, out var value)
+            && value.ValueKind == JsonValueKind.String
+            && value.GetString() is { } text)
+        {
+            return text;
+        }
+        throw new InvalidOperationException($"AniFusion response is missing '{propertyName}'.");
+    }
 
-    private async Task<T> SendAsync<T>(
+    private static string? FindString(JsonElement element, params string[] propertyNames)
+    {
+        foreach (var name in propertyNames)
+        {
+            if (element.TryGetProperty(name, out var value)
+                && value.ValueKind == JsonValueKind.String
+                && value.GetString() is { } text)
+            {
+                return text;
+            }
+        }
+        return null;
+    }
+
+    private async Task<JsonDocument> SendAsync(
         HttpMethod method, string path, object? body, string idempotencyKey, CancellationToken cancellationToken)
     {
         HttpResponseMessage? response = null;
@@ -257,8 +233,7 @@ public sealed class AnifusionComicRenderer : IComicImageRenderer
 
                 if (response.IsSuccessStatusCode)
                 {
-                    return JsonSerializer.Deserialize<T>(responseBody, JsonOptions)
-                        ?? throw new InvalidOperationException($"AniFusion returned an empty body for {path}.");
+                    return JsonDocument.Parse(responseBody);
                 }
 
                 if (!IsTransient(response.StatusCode) || attempt == MaxAttempts - 1)
@@ -290,36 +265,4 @@ public sealed class AnifusionComicRenderer : IComicImageRenderer
         HttpStatusCode.GatewayTimeout      => true,
         _                                  => false
     };
-
-    private sealed record DraftResponse(
-        [property: JsonPropertyName("project_id")] string ProjectId,
-        [property: JsonPropertyName("pages")] List<PageResponse> Pages);
-
-    private sealed record PageResponse(
-        [property: JsonPropertyName("page_id")] string PageId,
-        [property: JsonPropertyName("index")] int Index,
-        [property: JsonPropertyName("panel_count")] int PanelCount);
-
-    private sealed record EstimateResponse(
-        [property: JsonPropertyName("estimate_id")] string EstimateId,
-        [property: JsonPropertyName("page_version")] string PageVersion,
-        [property: JsonPropertyName("expected_credits")] int ExpectedCredits,
-        [property: JsonPropertyName("has_sufficient_credits")] bool HasSufficientCredits);
-
-    private sealed record OperationResponse(
-        [property: JsonPropertyName("operation_id")] string OperationId,
-        [property: JsonPropertyName("status")] string Status,
-        [property: JsonPropertyName("results")] List<ResultResponse> Results,
-        [property: JsonPropertyName("items")] List<ItemResponse> Items);
-
-    private sealed record ResultResponse(
-        [property: JsonPropertyName("panel_id")] string PanelId,
-        [property: JsonPropertyName("position")] int Position,
-        [property: JsonPropertyName("url")] string Url);
-
-    private sealed record ItemResponse(
-        [property: JsonPropertyName("position")] int Position,
-        [property: JsonPropertyName("panel_id")] string PanelId,
-        [property: JsonPropertyName("status")] string Status,
-        [property: JsonPropertyName("error_code")] string? ErrorCode);
 }

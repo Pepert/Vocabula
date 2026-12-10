@@ -68,11 +68,12 @@ builder.Services.AddSingleton<IStoryGenerator>(_ =>
         _.GetRequiredService<IMistralClient>(),
         "mistral-medium-latest"));
 
-// Comic strips are drawn by AniFusion (purpose-built comic API at
-// https://anifusion.ai/api/v1: it lays out panels AND letters the dialogue
-// into bubbles). Mistral handles all text. Rendering runs in the background
-// and is not bound by the load balancer's idle timeout, so its per-request
-// timeout can be much higher than the chat client's.
+// Comic strips are drawn by AniFusion (https://anifusion.ai/api/v1): one
+// chapter is rendered as ONE tall vertical page image (webtoon style) with
+// the dialogue lettered into the bubbles by the image model - no frontend
+// overlay. Mistral handles all text. Rendering runs in the background and is
+// not bound by the load balancer's idle timeout, so its per-request timeout
+// can be much higher than the chat client's.
 builder.Services.AddSingleton<IComicImageRenderer>(_ =>
 {
     var anifusionKey = Environment.GetEnvironmentVariable("ANIFUSION_API_KEY");
