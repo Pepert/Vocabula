@@ -72,20 +72,21 @@ builder.Services.AddSingleton<IStoryGenerator>(_ =>
 // (agents + conversations API). Rendering runs in the background and is not
 // bound by the load balancer's idle timeout, so its per-attempt timeout can
 // be much higher than the chat client's.
+// Comic strips are drawn by AniFusion (purpose-built comic API: it lays out
+// panels AND letters the dialogue into bubbles). Mistral handles all text.
 builder.Services.AddSingleton<IComicImageRenderer>(_ =>
 {
-    var apiKey = Environment.GetEnvironmentVariable("MISTRAL_API_KEY");
-    if (string.IsNullOrWhiteSpace(apiKey))
+    var anifusionKey = Environment.GetEnvironmentVariable("ANIFUSION_API_KEY");
+    if (string.IsNullOrWhiteSpace(anifusionKey))
     {
         throw new InvalidOperationException(
-            "MISTRAL_API_KEY environment variable is required but not set.");
+            "ANIFUSION_API_KEY environment variable is required but not set.");
     }
 
-    return new ComicImageRenderer(
-        new HttpClient { BaseAddress = new Uri("https://api.mistral.ai/"), Timeout = TimeSpan.FromSeconds(90) },
-        apiKey,
-        "mistral-medium-latest",
-        _.GetRequiredService<ILogger<ComicImageRenderer>>());
+    return new AnifusionComicRenderer(
+        new HttpClient { BaseAddress = new Uri("https://api.anifusion.ai/"), Timeout = TimeSpan.FromSeconds(120) },
+        anifusionKey,
+        _.GetRequiredService<ILogger<AnifusionComicRenderer>>());
 });
 
 builder.Services.AddDbContext<VocabulaDbContext>(options =>
