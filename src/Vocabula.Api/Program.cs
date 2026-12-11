@@ -68,46 +68,26 @@ builder.Services.AddSingleton<IStoryGenerator>(_ =>
         _.GetRequiredService<IMistralClient>(),
         "mistral-medium-latest"));
 
-// Comic strips are drawn by an image API: one chapter is rendered as ONE tall
+// Comic strips are drawn by OpenAI directly (POST /v1/images/generations,
+// gpt-image-2.6-flare at low quality): one chapter is rendered as ONE tall
 // vertical page image (webtoon style) with the dialogue lettered into the
-// bubbles by the image model - no frontend overlay. Default provider is
-// AniFusion (https://anifusion.ai/api/v1); COMIC_RENDERER_PROVIDER=openai
-// renders the identical prompt via OpenAI's gpt-image-2.6-flare directly (A/B).
-// Mistral handles all text. Rendering runs in the background and is
-// not bound by the load balancer's idle timeout, so its per-request timeout
-// can be much higher than the chat client's.
+// bubbles by the image model - no frontend overlay. Mistral handles all text.
+// Rendering runs in the background and is not bound by the load balancer's
+// idle timeout, so its per-request timeout can be much higher than the chat
+// client's.
 builder.Services.AddSingleton<IComicImageRenderer>(_ =>
 {
-    // A/B: COMIC_RENDERER_PROVIDER=openai renders via the OpenAI Images API
-    // directly (same model/prompt as AniFusion's flare-low); default anifusion.
-    var provider = Environment.GetEnvironmentVariable("COMIC_RENDERER_PROVIDER") ?? "anifusion";
-
-    if (string.Equals(provider, "openai", StringComparison.OrdinalIgnoreCase))
-    {
-        var openAiKey = Environment.GetEnvironmentVariable("OPENAI_API_KEY");
-        if (string.IsNullOrWhiteSpace(openAiKey))
-        {
-            throw new InvalidOperationException(
-                "OPENAI_API_KEY environment variable is required but not set.");
-        }
-
-        return new OpenAiComicRenderer(
-            new HttpClient { BaseAddress = new Uri("https://api.openai.com/"), Timeout = TimeSpan.FromSeconds(120) },
-            openAiKey,
-            _.GetRequiredService<ILogger<OpenAiComicRenderer>>());
-    }
-
-    var anifusionKey = Environment.GetEnvironmentVariable("ANIFUSION_API_KEY");
-    if (string.IsNullOrWhiteSpace(anifusionKey))
+    var openAiKey = Environment.GetEnvironmentVariable("OPENAI_API_KEY");
+    if (string.IsNullOrWhiteSpace(openAiKey))
     {
         throw new InvalidOperationException(
-            "ANIFUSION_API_KEY environment variable is required but not set.");
+            "OPENAI_API_KEY environment variable is required but not set.");
     }
 
-    return new AnifusionComicRenderer(
-        new HttpClient { BaseAddress = new Uri("https://anifusion.ai/api/v1/"), Timeout = TimeSpan.FromSeconds(120) },
-        anifusionKey,
-        _.GetRequiredService<ILogger<AnifusionComicRenderer>>());
+    return new OpenAiComicRenderer(
+        new HttpClient { BaseAddress = new Uri("https://api.openai.com/"), Timeout = TimeSpan.FromSeconds(120) },
+        openAiKey,
+        _.GetRequiredService<ILogger<OpenAiComicRenderer>>());
 });
 
 builder.Services.AddDbContext<VocabulaDbContext>(options =>

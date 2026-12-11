@@ -9,19 +9,17 @@ using Vocabula.Core.Models;
 namespace Vocabula.Core.AI;
 
 /// <summary>
-/// Comic renderer that calls the OpenAI Images API directly
-/// (POST https://api.openai.com/v1/images/generations) instead of going through a
-/// reseller. One chapter = ONE tall vertical page image: the whole chapter
-/// script is sent as the same structured prompt as
-/// <see cref="AnifusionComicRenderer"/> (ComicPagePrompt), with model
-/// gpt-image-2.6-flare at low quality - the exact model AniFusion's
-/// "gpt-image-2.6-flare-low" id maps to. Exists for an A/B comparison:
-/// same prompt, same model, direct billing (~$0.025/page at low quality).
+/// Comic renderer calling the OpenAI Images API directly
+/// (POST https://api.openai.com/v1/images/generations). One chapter = ONE
+/// tall vertical page image: the whole chapter script is sent as a single
+/// structured webtoon prompt (ComicPagePrompt) with model gpt-image-2.6-flare
+/// at low quality, so the page is drawn in one call - consistent characters
+/// and lettered speech bubbles across the whole chapter, no overlay needed.
 /// </summary>
 public sealed class OpenAiComicRenderer : IComicImageRenderer
 {
     private const int MaxAttempts = 3;
-    private const string Model = "gpt-image-2.6-flare"; // quality "low" == AniFusion's flare-low
+    private const string Model = "gpt-image-2.6-flare";
     private const string Quality = "low";
     private const string Size = "1024x1536"; // tall vertical page
 
@@ -58,7 +56,6 @@ public sealed class OpenAiComicRenderer : IComicImageRenderer
             throw new ArgumentException("The comic has no panels to draw.", nameof(comic));
         }
 
-        // Identical structured prompt to the AniFusion renderer.
         var prompt = ComicPagePrompt.Build(comic, targetLanguage, genre);
 
         var response = await SendAsync(new

@@ -10,23 +10,10 @@ variable "mistral_api_key" {
   sensitive   = true
 }
 
-variable "anifusion_api_key" {
-  description = "AniFusion API key for comic page generation. Stored in Secrets Manager and injected into the container by ECS."
-  type        = string
-  sensitive   = true
-}
-
 variable "openai_api_key" {
-  description = "OpenAI API key for direct comic page generation (A/B against AniFusion). Empty = provider unused. Stored in Secrets Manager and injected into the container by ECS."
+  description = "OpenAI API key for comic page generation (gpt-image-2.6-flare via /v1/images/generations). Stored in Secrets Manager and injected into the container by ECS."
   type        = string
   sensitive   = true
-  default     = ""
-}
-
-variable "comic_renderer_provider" {
-  description = "Comic image renderer provider: \"anifusion\" (default) or \"openai\" (direct gpt-image-2.6-flare, needs openai_api_key)."
-  type        = string
-  default     = "anifusion"
 }
 
 variable "db_username" {

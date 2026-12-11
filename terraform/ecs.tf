@@ -146,20 +146,12 @@ resource "aws_ecs_task_definition" "vocabula_api" {
           name  = "AUTHENTICATION__COGNITO__USERPOOLID"
           value = aws_cognito_user_pool.vocabula.id
         },
-        {
-          name  = "COMIC_RENDERER_PROVIDER"
-          value = var.comic_renderer_provider
-        }
       ]
 
       secrets = [
         {
           name      = "MISTRAL_API_KEY"
           valueFrom = "${aws_secretsmanager_secret.vocabula.arn}:MISTRAL_API_KEY::"
-        },
-        {
-          name      = "ANIFUSION_API_KEY"
-          valueFrom = "${aws_secretsmanager_secret.vocabula.arn}:ANIFUSION_API_KEY::"
         },
         {
           name      = "OPENAI_API_KEY"
