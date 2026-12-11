@@ -16,6 +16,7 @@ resource "aws_secretsmanager_secret_version" "vocabula" {
   secret_string = jsonencode({
     MISTRAL_API_KEY               = var.mistral_api_key
     ANIFUSION_API_KEY             = var.anifusion_api_key
+    OPENAI_API_KEY                = var.openai_api_key
     ConnectionStrings__VocabulaDb = "Host=${aws_db_instance.vocabula.address};Port=${aws_db_instance.vocabula.port};Database=${var.db_name};Username=${var.db_username};Password=${var.db_password}"
   })
 }

@@ -12,7 +12,13 @@ aws_region = "eu-west-3"
 # Sensitive - ends up in Secrets Manager.
 mistral_api_key   = "REPLACE_WITH_YOUR_MISTRAL_API_KEY"
 anifusion_api_key = "REPLACE_WITH_YOUR_ANIFUSION_API_KEY"
+# Optional: direct OpenAI renderer for the comic A/B (leave "" to skip).
+openai_api_key    = ""
 db_password       = "REPLACE_WITH_A_GENERATED_PASSWORD"
+
+# Comic image provider: "anifusion" (default) or "openai" (direct
+# gpt-image-2.6-flare; requires openai_api_key above).
+comic_renderer_provider = "anifusion"
 
 # Social sign-in credentials (from the Google Cloud console, the LinkedIn
 # developer console and the Apple developer console; see

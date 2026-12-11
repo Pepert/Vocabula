@@ -16,6 +16,19 @@ variable "anifusion_api_key" {
   sensitive   = true
 }
 
+variable "openai_api_key" {
+  description = "OpenAI API key for direct comic page generation (A/B against AniFusion). Empty = provider unused. Stored in Secrets Manager and injected into the container by ECS."
+  type        = string
+  sensitive   = true
+  default     = ""
+}
+
+variable "comic_renderer_provider" {
+  description = "Comic image renderer provider: \"anifusion\" (default) or \"openai\" (direct gpt-image-2.6-flare, needs openai_api_key)."
+  type        = string
+  default     = "anifusion"
+}
+
 variable "db_username" {
   description = "RDS PostgreSQL master username."
   type        = string
