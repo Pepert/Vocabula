@@ -68,8 +68,7 @@ public sealed class OpenAiComicRenderer : IComicImageRenderer
             n = 1,
             quality = Quality,
             size = Size,
-            output_format = "jpeg",
-            response_format = "b64_json"
+            output_format = "jpeg" // b64_json is the default for gpt-image models; response_format is rejected
         }, cancellationToken);
 
         var data = response.RootElement.GetProperty("data");
