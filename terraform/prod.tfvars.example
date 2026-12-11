@@ -11,7 +11,7 @@ aws_region = "eu-west-3"
 
 # Sensitive - ends up in Secrets Manager.
 mistral_api_key   = "REPLACE_WITH_YOUR_MISTRAL_API_KEY"
-anifusion_api_key = "REPLACE_WITH_YOUR_ANIFUSION_API_KEY"
+openai_api_key    = "REPLACE_WITH_YOUR_OPENAI_API_KEY"
 db_password       = "REPLACE_WITH_A_GENERATED_PASSWORD"
 
 # Social sign-in credentials (from the Google Cloud console, the LinkedIn
