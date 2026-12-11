@@ -44,7 +44,7 @@ public sealed class OpenAiComicRendererTests
         // Single direct call: model gpt-image-2.6-flare, low quality, tall page.
         var call = Assert.Single(handler.Requests);
         Assert.Equal("POST", call.Method);
-        Assert.Equal("v1/images", call.Path);
+        Assert.Equal("v1/images/generations", call.Path);
         Assert.Contains("Bearer openai-key", call.Authorization);
         Assert.Contains("\"model\":\"gpt-image-2.6-flare\"", call.Body);
         Assert.Contains("\"quality\":\"low\"", call.Body);

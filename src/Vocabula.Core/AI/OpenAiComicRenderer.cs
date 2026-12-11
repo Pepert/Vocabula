@@ -10,7 +10,7 @@ namespace Vocabula.Core.AI;
 
 /// <summary>
 /// Comic renderer that calls the OpenAI Images API directly
-/// (POST https://api.openai.com/v1/images) instead of going through a
+/// (POST https://api.openai.com/v1/images/generations) instead of going through a
 /// reseller. One chapter = ONE tall vertical page image: the whole chapter
 /// script is sent as the same structured prompt as
 /// <see cref="AnifusionComicRenderer"/> (ComicPagePrompt), with model
@@ -106,7 +106,7 @@ public sealed class OpenAiComicRenderer : IComicImageRenderer
 
             try
             {
-                using var request = new HttpRequestMessage(HttpMethod.Post, "v1/images")
+                using var request = new HttpRequestMessage(HttpMethod.Post, "v1/images/generations")
                 {
                     Content = JsonContent.Create(body, options: JsonOptions)
                 };
@@ -133,7 +133,7 @@ public sealed class OpenAiComicRenderer : IComicImageRenderer
         }
 
         throw new HttpRequestException(
-            $"OpenAI returned {(int?)response?.StatusCode} ({response?.ReasonPhrase}) for POST v1/images: {responseBody}",
+            $"OpenAI returned {(int?)response?.StatusCode} ({response?.ReasonPhrase}) for POST v1/images/generations: {responseBody}",
             null,
             response?.StatusCode);
     }
