@@ -224,6 +224,44 @@ namespace Vocabula.Infrastructure.Persistence.Migrations
                     b.ToTable("learning_sources", (string)null);
                 });
 
+            modelBuilder.Entity("Vocabula.Core.Domain.PromptTemplate", b =>
+                {
+                    b.Property<string>("Key")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("key");
+
+                    b.Property<int>("Version")
+                        .HasColumnType("integer")
+                        .HasColumnName("version");
+
+                    b.Property<string>("Content")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("content");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("boolean")
+                        .HasColumnName("is_active");
+
+                    b.Property<string>("Note")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("note");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at");
+
+                    b.HasKey("Key", "Version");
+
+                    b.HasIndex("Key")
+                        .IsUnique()
+                        .HasFilter("is_active");
+
+                    b.ToTable("prompt_templates", (string)null);
+                });
+
             modelBuilder.Entity("Vocabula.Core.Domain.Story", b =>
                 {
                     b.Property<Guid>("Id")
