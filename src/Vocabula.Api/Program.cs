@@ -55,7 +55,8 @@ builder.Services.AddSingleton<IMistralClient>(_ =>
 builder.Services.AddSingleton<INotebookKnowledgeExtractor>(_ =>
     new NotebookKnowledgeExtractor(
         _.GetRequiredService<IMistralClient>(),
-        "mistral-small-latest"));
+        "mistral-small-latest",
+        _.GetRequiredService<IPromptStore>()));
 
 // The generator needs stronger instruction-following than the extractor:
 // it must respect the new-word cap, write logical dialogue and reuse the
@@ -66,7 +67,8 @@ builder.Services.AddSingleton<INotebookKnowledgeExtractor>(_ =>
 builder.Services.AddSingleton<IStoryGenerator>(_ =>
     new StoryGenerator(
         _.GetRequiredService<IMistralClient>(),
-        "mistral-medium-latest"));
+        "mistral-medium-latest",
+        _.GetRequiredService<IPromptStore>()));
 
 // Comic strips are drawn by OpenAI directly (POST /v1/images/generations,
 // gpt-image-2.6-flare at low quality): one chapter is rendered as ONE tall
@@ -92,6 +94,12 @@ builder.Services.AddSingleton<IComicImageRenderer>(_ =>
 
 builder.Services.AddDbContext<VocabulaDbContext>(options =>
     options.UseNpgsql(builder.Configuration.GetConnectionString("VocabulaDb")));
+
+// Prompt templates live in the prompt_templates table (versioned, one active
+// per key); PromptStore caches them for 10 minutes so tuning via SQL goes live
+// without a redeploy. Falls back to built-in defaults when the table is empty.
+builder.Services.AddMemoryCache();
+builder.Services.AddSingleton<IPromptStore, PromptStore>();
 
 // Configure Cognito authentication
 var cognitoAuthority = builder.Configuration["Authentication:Cognito:Authority"];
