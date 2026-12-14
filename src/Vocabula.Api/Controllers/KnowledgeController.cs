@@ -7,6 +7,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Vocabula.Api.Authorization;
 using Vocabula.Core.AI;
+using Vocabula.Core.Domain;
 using Vocabula.Core.Languages;
 using Vocabula.Core.Models;
 using Vocabula.Infrastructure.Persistence;
@@ -22,17 +23,20 @@ public sealed class KnowledgeController : ControllerBase
     private readonly INotebookKnowledgeExtractor _extractor;
     private readonly VocabulaDbContext _dbContext;
     private readonly ICurrentAppUser _currentAppUser;
+    private readonly IWhitelistStore _whitelist;
     private readonly ILogger<KnowledgeController> _logger;
 
     public KnowledgeController(
         INotebookKnowledgeExtractor extractor,
         VocabulaDbContext dbContext,
         ICurrentAppUser currentAppUser,
+        IWhitelistStore whitelist,
         ILogger<KnowledgeController> logger)
     {
         _extractor = extractor;
         _dbContext = dbContext;
         _currentAppUser = currentAppUser;
+        _whitelist = whitelist;
         _logger = logger;
     }
 
@@ -211,7 +215,8 @@ public sealed class KnowledgeController : ControllerBase
             // applies here too - reported before the pictures are read.
             var (chaptersToday, resetsAtUtc) = await StoryQuota.GetChaptersTodayAsync(
                 _dbContext, userId, cancellationToken);
-            if (StoryQuota.IsExceeded(chaptersToday))
+            var whitelisted = await _whitelist.IsWhitelistedAsync(user?.NormalizedEmail, cancellationToken);
+            if (!whitelisted && StoryQuota.IsExceeded(chaptersToday))
             {
                 Response.Headers["Retry-After"] = Convert.ToInt32((resetsAtUtc - DateTimeOffset.UtcNow).TotalSeconds).ToString();
 

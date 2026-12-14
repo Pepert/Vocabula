@@ -6,6 +6,7 @@ using Microsoft.OpenApi;
 using Vocabula.Api.Authorization;
 using Vocabula.Api.Users;
 using Vocabula.Core.AI;
+using Vocabula.Core.Domain;
 using Vocabula.Infrastructure.Persistence;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -100,6 +101,7 @@ builder.Services.AddDbContext<VocabulaDbContext>(options =>
 // without a redeploy. Falls back to built-in defaults when the table is empty.
 builder.Services.AddMemoryCache();
 builder.Services.AddSingleton<IPromptStore, PromptStore>();
+builder.Services.AddSingleton<IWhitelistStore, WhitelistStore>();
 
 // Configure Cognito authentication
 var cognitoAuthority = builder.Configuration["Authentication:Cognito:Authority"];

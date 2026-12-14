@@ -7,6 +7,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Vocabula.Api.Authorization;
 using Vocabula.Core.AI;
+using Vocabula.Core.Domain;
 using Vocabula.Core.Languages;
 using Vocabula.Core.Models;
 using Vocabula.Infrastructure.Persistence;
@@ -28,6 +29,7 @@ public sealed class StoriesController : ControllerBase
     private readonly IComicImageRenderer _comicImageRenderer;
     private readonly VocabulaDbContext _dbContext;
     private readonly ICurrentAppUser _currentAppUser;
+    private readonly IWhitelistStore _whitelist;
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly IConfiguration _configuration;
     private readonly ILogger<StoriesController> _logger;
@@ -37,6 +39,7 @@ public sealed class StoriesController : ControllerBase
         IComicImageRenderer comicImageRenderer,
         VocabulaDbContext dbContext,
         ICurrentAppUser currentAppUser,
+        IWhitelistStore whitelist,
         IServiceScopeFactory scopeFactory,
         IConfiguration configuration,
         ILogger<StoriesController> logger)
@@ -45,6 +48,7 @@ public sealed class StoriesController : ControllerBase
         _comicImageRenderer = comicImageRenderer;
         _dbContext = dbContext;
         _currentAppUser = currentAppUser;
+        _whitelist = whitelist;
         _scopeFactory = scopeFactory;
         _configuration = configuration;
         _logger = logger;
@@ -108,7 +112,8 @@ public sealed class StoriesController : ControllerBase
             var (chaptersToday, resetsAtUtc) = await StoryQuota.GetChaptersTodayAsync(
                 _dbContext, userId, cancellationToken);
 
-            if (StoryQuota.IsExceeded(chaptersToday))
+            var whitelisted = await _whitelist.IsWhitelistedAsync(user?.NormalizedEmail, cancellationToken);
+            if (!whitelisted && StoryQuota.IsExceeded(chaptersToday))
             {
                 var nowUtc = DateTimeOffset.UtcNow;
                 Response.Headers["Retry-After"] = Convert.ToInt32((resetsAtUtc - nowUtc).TotalSeconds).ToString();

@@ -17,7 +17,7 @@ namespace Vocabula.Infrastructure.Persistence.Migrations
         {
 #pragma warning disable 612, 618
             modelBuilder
-                .HasAnnotation("ProductVersion", "10.0.15")
+                .HasAnnotation("ProductVersion", "10.0.16")
                 .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
@@ -407,6 +407,27 @@ namespace Vocabula.Infrastructure.Persistence.Migrations
                         .HasDatabaseName("ix_vocabulary_items_learning_profile_id_normalized_term");
 
                     b.ToTable("vocabulary_items", (string)null);
+                });
+
+            modelBuilder.Entity("Vocabula.Core.Domain.WhitelistedEmail", b =>
+                {
+                    b.Property<string>("Email")
+                        .HasMaxLength(320)
+                        .HasColumnType("character varying(320)")
+                        .HasColumnName("email");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<string>("Note")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("note");
+
+                    b.HasKey("Email");
+
+                    b.ToTable("whitelisted_emails", (string)null);
                 });
 
             modelBuilder.Entity("Vocabula.Core.Domain.ChapterNewWord", b =>
