@@ -33,11 +33,6 @@ namespace Vocabula.Infrastructure.Persistence.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("created_at");
 
-                    b.Property<string>("Email")
-                        .HasMaxLength(320)
-                        .HasColumnType("character varying(320)")
-                        .HasColumnName("email");
-
                     b.Property<string>("ExternalSubject")
                         .HasMaxLength(255)
                         .HasColumnType("character varying(255)")
@@ -58,16 +53,7 @@ namespace Vocabula.Infrastructure.Persistence.Migrations
                         .HasColumnType("character varying(5)")
                         .HasColumnName("learning_language");
 
-                    b.Property<string>("NormalizedEmail")
-                        .HasMaxLength(320)
-                        .HasColumnType("character varying(320)")
-                        .HasColumnName("normalized_email");
-
                     b.HasKey("Id");
-
-                    b.HasIndex("NormalizedEmail")
-                        .IsUnique()
-                        .HasDatabaseName("ix_app_users_normalized_email");
 
                     b.HasIndex("IdentityProvider", "ExternalSubject")
                         .IsUnique()

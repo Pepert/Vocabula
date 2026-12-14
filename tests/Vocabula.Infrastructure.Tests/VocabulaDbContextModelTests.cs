@@ -61,21 +61,6 @@ public sealed class VocabulaDbContextModelTests
     }
 
     [Fact]
-    public void AppUser_HasNullableEmailWithMaxLength()
-    {
-        using var context = new VocabulaDbContext(_options);
-        var entityType = context.Model.FindEntityType(typeof(AppUser))!;
-
-        var emailProperty = entityType.FindProperty("Email")!;
-        Assert.True(emailProperty.IsNullable);
-        Assert.Equal(320, emailProperty.GetMaxLength());
-
-        var normalizedEmailProperty = entityType.FindProperty("NormalizedEmail")!;
-        Assert.True(normalizedEmailProperty.IsNullable);
-        Assert.Equal(320, normalizedEmailProperty.GetMaxLength());
-    }
-
-    [Fact]
     public void AppUser_HasNullableIdentityProviderAndExternalSubject()
     {
         using var context = new VocabulaDbContext(_options);
@@ -115,18 +100,6 @@ public sealed class VocabulaDbContextModelTests
 
         Assert.False(createdAtProperty.IsNullable);
         Assert.Equal(typeof(DateTimeOffset), createdAtProperty.ClrType);
-    }
-
-    [Fact]
-    public void AppUser_HasUniqueNormalizedEmailIndex()
-    {
-        using var context = new VocabulaDbContext(_options);
-        var entityType = context.Model.FindEntityType(typeof(AppUser))!;
-        var index = entityType.GetIndexes().Single(i => i.GetDatabaseName() == "ix_app_users_normalized_email");
-
-        Assert.True(index.IsUnique);
-        Assert.Single(index.Properties);
-        Assert.Equal("normalized_email", index.Properties[0].GetColumnName());
     }
 
     [Fact]

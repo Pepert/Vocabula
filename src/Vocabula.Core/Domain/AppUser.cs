@@ -3,8 +3,6 @@ namespace Vocabula.Core.Domain;
 public sealed class AppUser
 {
     public Guid Id { get; set; }
-    public string? Email { get; set; }
-    public string? NormalizedEmail { get; set; }
     public string? IdentityProvider { get; set; }
     public string? ExternalSubject { get; set; }
     /// <summary>UI language preference ("en", "fr"); null = follow the

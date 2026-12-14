@@ -1,6 +1,6 @@
 # Draft data model
 
-> Status: exploration. This is a discussion aid, not an approved database schema.
+> Status: exploration draft. Note: the physical schema below is authoritative; app_users intentionally stores no email (PII stays in Cognito).
 
 ## Goals
 
@@ -179,7 +179,7 @@ Current tables:
 
 | Table | Purpose |
 |---|---|
-| `app_users` | Account (Cognito subject, email, UI language, learning language, preferred genre) |
+| `app_users` | Account (Cognito iss/sub only - no PII stored; UI language, learning language, preferred genre) |
 | `learning_profiles` | One per (user, language); owns knowledge and stories |
 | `learning_sources` | Uploaded notebook photos and their processing status |
 | `vocabulary_items` | Extracted/learned words per profile; optional `chapter_id` backlink (SetNull on chapter delete) |
