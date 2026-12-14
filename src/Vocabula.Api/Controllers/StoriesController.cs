@@ -115,7 +115,7 @@ public sealed class StoriesController : ControllerBase
             // Whitelist is only consulted when the quota is actually hit, so
             // the normal path is a single comparison (the set itself is cached).
             if (StoryQuota.IsExceeded(chaptersToday)
-                && !await _whitelist.IsWhitelistedAsync(user?.NormalizedEmail, cancellationToken))
+                && !await _whitelist.IsWhitelistedAsync(userId, cancellationToken))
             {
                 var nowUtc = DateTimeOffset.UtcNow;
                 Response.Headers["Retry-After"] = Convert.ToInt32((resetsAtUtc - nowUtc).TotalSeconds).ToString();

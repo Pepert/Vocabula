@@ -6,13 +6,13 @@ using Vocabula.Core.Domain;
 namespace Vocabula.Infrastructure.Persistence;
 
 /// <summary>
-/// DB-backed whitelist of quota-exempt emails. The whole set is cached in
+/// DB-backed whitelist of quota-exempt user ids. The whole set is cached in
 /// memory with a sliding 10-minute expiration, so adding/removing a tester
 /// via SQL goes live within 10 minutes without a redeploy.
 /// </summary>
 public sealed class WhitelistStore : IWhitelistStore
 {
-    private const string CacheKey = "whitelist:emails";
+    private const string CacheKey = "whitelist:user-ids";
     private static readonly TimeSpan CacheTtl = TimeSpan.FromMinutes(10);
 
     private readonly IServiceProvider _services;
@@ -24,34 +24,27 @@ public sealed class WhitelistStore : IWhitelistStore
         _cache = cache;
     }
 
-    public async Task<bool> IsWhitelistedAsync(string? email, CancellationToken cancellationToken = default)
+    public async Task<bool> IsWhitelistedAsync(Guid userId, CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(email))
-        {
-            return false;
-        }
-
         var set = await GetSetAsync(cancellationToken);
-        return set.Contains(email.Trim().ToLowerInvariant());
+        return set.Contains(userId);
     }
 
-    private async Task<HashSet<string>> GetSetAsync(CancellationToken cancellationToken)
+    private async Task<HashSet<Guid>> GetSetAsync(CancellationToken cancellationToken)
     {
-        if (_cache.TryGetValue(CacheKey, out HashSet<string>? cached) && cached != null)
+        if (_cache.TryGetValue(CacheKey, out HashSet<Guid>? cached) && cached != null)
         {
             return cached;
         }
 
         await using var scope = _services.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<VocabulaDbContext>();
-        var emails = await db.WhitelistedEmails
+        var ids = await db.WhitelistedUsers
             .AsNoTracking()
-            .Select(e => e.Email)
+            .Select(u => u.UserId)
             .ToListAsync(cancellationToken);
 
-        var set = new HashSet<string>(
-            emails.Select(e => e.Trim().ToLowerInvariant()),
-            StringComparer.Ordinal);
+        var set = new HashSet<Guid>(ids);
         _cache.Set(CacheKey, set, new MemoryCacheEntryOptions { SlidingExpiration = CacheTtl });
         return set;
     }

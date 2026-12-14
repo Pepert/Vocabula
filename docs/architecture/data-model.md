@@ -188,7 +188,7 @@ Current tables:
 | `story_chapters` | Chapters: text, `comic` JSON, `comic_image` (base64 list), `comic_image_status`, recap |
 | `chapter_new_words` | Words highlighted per chapter (AI-introduced vs extracted) |
 | `prompt_templates` | Versioned LLM prompts: `(key, version)` PK, `content`, `is_active` (one active per key), `note`; standalone, cached 10 min by `PromptStore`, edited via SQL without redeploy |
-| `whitelisted_emails` | Emails exempt from the daily chapter quota; standalone, cached 10 min by `WhitelistStore`, edited via SQL without redeploy |
+| `whitelisted_users` | User ids (Cognito sub / app_users.external_subject) exempt from the daily chapter quota - no PII; standalone, cached 10 min by `WhitelistStore`, edited via SQL without redeploy |
 
 ## Physical-schema follow-up
 

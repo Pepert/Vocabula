@@ -409,12 +409,12 @@ namespace Vocabula.Infrastructure.Persistence.Migrations
                     b.ToTable("vocabulary_items", (string)null);
                 });
 
-            modelBuilder.Entity("Vocabula.Core.Domain.WhitelistedEmail", b =>
+            modelBuilder.Entity("Vocabula.Core.Domain.WhitelistedUser", b =>
                 {
-                    b.Property<string>("Email")
-                        .HasMaxLength(320)
-                        .HasColumnType("character varying(320)")
-                        .HasColumnName("email");
+                    b.Property<Guid>("UserId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("user_id");
 
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone")
@@ -425,9 +425,9 @@ namespace Vocabula.Infrastructure.Persistence.Migrations
                         .HasColumnType("character varying(500)")
                         .HasColumnName("note");
 
-                    b.HasKey("Email");
+                    b.HasKey("UserId");
 
-                    b.ToTable("whitelisted_emails", (string)null);
+                    b.ToTable("whitelisted_users", (string)null);
                 });
 
             modelBuilder.Entity("Vocabula.Core.Domain.ChapterNewWord", b =>
