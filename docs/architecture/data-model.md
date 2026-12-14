@@ -171,6 +171,25 @@ The Mistral call should not occur inside a long-running database transaction. Ap
 11. Which authentication provider will supply `external_auth_subject`, and is email uniqueness enforced by Vocabula or that provider?
 12. What deletion behavior is required when a user, learning profile, source, or story is removed?
 
+## Implemented physical tables (PostgreSQL, via EF Core migrations)
+
+The conceptual draft above predates the implementation; the actual schema is
+managed by migrations in `src/Vocabula.Infrastructure/Persistence/Migrations`.
+Current tables:
+
+| Table | Purpose |
+|---|---|
+| `app_users` | Account (Cognito subject, email, UI language, learning language, preferred genre) |
+| `learning_profiles` | One per (user, language); owns knowledge and stories |
+| `learning_sources` | Uploaded notebook photos and their processing status |
+| `vocabulary_items` | Extracted/learned words per profile; optional `chapter_id` backlink (SetNull on chapter delete) |
+| `grammar_points` | Extracted grammar points per profile |
+| `stories` | One evolving story per profile; `current_summary` + `story_state` (JSON) for continuity |
+| `story_chapters` | Chapters: text, `comic` JSON, `comic_image` (base64 list), `comic_image_status`, recap |
+| `chapter_new_words` | Words highlighted per chapter (AI-introduced vs extracted) |
+| `prompt_templates` | Versioned LLM prompts: `(key, version)` PK, `content`, `is_active` (one active per key), `note`; standalone, cached 10 min by `PromptStore`, edited via SQL without redeploy |
+| `whitelisted_emails` | Emails exempt from the daily chapter quota; standalone, cached 10 min by `WhitelistStore`, edited via SQL without redeploy |
+
 ## Physical-schema follow-up
 
 After the conceptual model is agreed:
