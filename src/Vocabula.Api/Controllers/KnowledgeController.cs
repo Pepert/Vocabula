@@ -215,8 +215,10 @@ public sealed class KnowledgeController : ControllerBase
             // applies here too - reported before the pictures are read.
             var (chaptersToday, resetsAtUtc) = await StoryQuota.GetChaptersTodayAsync(
                 _dbContext, userId, cancellationToken);
-            var whitelisted = await _whitelist.IsWhitelistedAsync(user?.NormalizedEmail, cancellationToken);
-            if (!whitelisted && StoryQuota.IsExceeded(chaptersToday))
+            // Whitelist is only consulted when the quota is actually hit, so
+            // the normal path is a single comparison (the set itself is cached).
+            if (StoryQuota.IsExceeded(chaptersToday)
+                && !await _whitelist.IsWhitelistedAsync(user?.NormalizedEmail, cancellationToken))
             {
                 Response.Headers["Retry-After"] = Convert.ToInt32((resetsAtUtc - DateTimeOffset.UtcNow).TotalSeconds).ToString();
 
