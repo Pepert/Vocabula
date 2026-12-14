@@ -79,6 +79,19 @@ public sealed class CurrentAppUser : ICurrentAppUser
             userId = existingUser.Id;
         }
 
+        // Backfill the email from the Cognito token: older rows were created
+        // with only iss/sub, and features like the quota whitelist key on
+        // normalized_email. Updates only while empty so a user-initiated
+        // email change is never overwritten by the token.
+        var email = user.FindFirstValue("email");
+        if (!string.IsNullOrWhiteSpace(email))
+        {
+            await _dbContext.Database.ExecuteSqlAsync(
+                "UPDATE app_users SET email = {0}, normalized_email = {1} " +
+                "WHERE id = {2} AND normalized_email IS NULL",
+                email, email.Trim().ToLowerInvariant(), userId);
+        }
+
         _userId = userId;
         return _userId.Value;
     }
