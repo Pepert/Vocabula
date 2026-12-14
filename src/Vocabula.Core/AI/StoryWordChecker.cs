@@ -9,7 +9,7 @@ namespace Vocabula.Core.AI;
 /// </summary>
 public static class StoryWordChecker
 {
-    public const int MaxNewWordsPerChapter = 3;
+    public const int MaxNewWordsPerChapter = 6;
 
     // Basic function words any beginner sentence needs: scaffolding, never
     // highlighted vocabulary. Swedish is the best-tuned list (the original

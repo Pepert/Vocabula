@@ -71,7 +71,7 @@ public sealed class StoryGeneratorTests
     // so this story passes the code-enforced word cap without a rewrite.
     private static GeneratedStory OverCapStory(string title) => new(
         title,
-        "Banan klockan solen skiner morgonen.",
+        "Banan klockan solen skiner morgonen regnet vinden.",
         ["hej"],
         [],
         [],
