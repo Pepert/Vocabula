@@ -17,7 +17,7 @@ namespace Vocabula.Infrastructure.Persistence.Migrations
         {
 #pragma warning disable 612, 618
             modelBuilder
-                .HasAnnotation("ProductVersion", "10.0.15")
+                .HasAnnotation("ProductVersion", "10.0.16")
                 .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
@@ -32,11 +32,6 @@ namespace Vocabula.Infrastructure.Persistence.Migrations
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("created_at");
-
-                    b.Property<string>("Email")
-                        .HasMaxLength(320)
-                        .HasColumnType("character varying(320)")
-                        .HasColumnName("email");
 
                     b.Property<string>("ExternalSubject")
                         .HasMaxLength(255)
@@ -58,16 +53,7 @@ namespace Vocabula.Infrastructure.Persistence.Migrations
                         .HasColumnType("character varying(5)")
                         .HasColumnName("learning_language");
 
-                    b.Property<string>("NormalizedEmail")
-                        .HasMaxLength(320)
-                        .HasColumnType("character varying(320)")
-                        .HasColumnName("normalized_email");
-
                     b.HasKey("Id");
-
-                    b.HasIndex("NormalizedEmail")
-                        .IsUnique()
-                        .HasDatabaseName("ix_app_users_normalized_email");
 
                     b.HasIndex("IdentityProvider", "ExternalSubject")
                         .IsUnique()
@@ -407,6 +393,27 @@ namespace Vocabula.Infrastructure.Persistence.Migrations
                         .HasDatabaseName("ix_vocabulary_items_learning_profile_id_normalized_term");
 
                     b.ToTable("vocabulary_items", (string)null);
+                });
+
+            modelBuilder.Entity("Vocabula.Core.Domain.WhitelistedUser", b =>
+                {
+                    b.Property<Guid>("UserId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("user_id");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<string>("Note")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("note");
+
+                    b.HasKey("UserId");
+
+                    b.ToTable("whitelisted_users", (string)null);
                 });
 
             modelBuilder.Entity("Vocabula.Core.Domain.ChapterNewWord", b =>

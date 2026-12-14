@@ -1,6 +1,6 @@
 # Draft data model
 
-> Status: exploration. This is a discussion aid, not an approved database schema.
+> Status: exploration draft. Note: the physical schema below is authoritative; app_users intentionally stores no email (PII stays in Cognito).
 
 ## Goals
 
@@ -170,6 +170,25 @@ The Mistral call should not occur inside a long-running database transaction. Ap
 10. If story generation fails, should the user retry immediately or should a durable background job handle it?
 11. Which authentication provider will supply `external_auth_subject`, and is email uniqueness enforced by Vocabula or that provider?
 12. What deletion behavior is required when a user, learning profile, source, or story is removed?
+
+## Implemented physical tables (PostgreSQL, via EF Core migrations)
+
+The conceptual draft above predates the implementation; the actual schema is
+managed by migrations in `src/Vocabula.Infrastructure/Persistence/Migrations`.
+Current tables:
+
+| Table | Purpose |
+|---|---|
+| `app_users` | Account (Cognito iss/sub only - no PII stored; UI language, learning language, preferred genre) |
+| `learning_profiles` | One per (user, language); owns knowledge and stories |
+| `learning_sources` | Uploaded notebook photos and their processing status |
+| `vocabulary_items` | Extracted/learned words per profile; optional `chapter_id` backlink (SetNull on chapter delete) |
+| `grammar_points` | Extracted grammar points per profile |
+| `stories` | One evolving story per profile; `current_summary` + `story_state` (JSON) for continuity |
+| `story_chapters` | Chapters: text, `comic` JSON, `comic_image` (base64 list), `comic_image_status`, recap |
+| `chapter_new_words` | Words highlighted per chapter (AI-introduced vs extracted) |
+| `prompt_templates` | Versioned LLM prompts: `(key, version)` PK, `content`, `is_active` (one active per key), `note`; standalone, cached 10 min by `PromptStore`, edited via SQL without redeploy |
+| `whitelisted_users` | User ids (Cognito sub / app_users.external_subject) exempt from the daily chapter quota - no PII; standalone, cached 10 min by `WhitelistStore`, edited via SQL without redeploy |
 
 ## Physical-schema follow-up
 
