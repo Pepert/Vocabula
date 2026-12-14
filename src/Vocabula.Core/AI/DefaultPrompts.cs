@@ -1,0 +1,220 @@
+namespace Vocabula.Core.AI;
+
+/// <summary>
+/// Built-in prompt templates, seeded into prompt_templates as version 1 and
+/// used as the fallback when the DB has no active row for a key. {placeholder}
+/// slots are filled by <see cref="PromptFill"/>; request data (vocabulary JSON,
+/// story state, ...) is assembled in code and passed as values.
+/// </summary>
+public static class DefaultPrompts
+{
+    private static readonly IReadOnlyDictionary<string, string> All = new Dictionary<string, string>
+    {
+        [PromptKeys.StorySchema] = """
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["title", "story", "usedVocabulary", "usedGrammarPoints", "potentiallyNewLanguage", "summary", "newWords", "wordGlosses", "storyState"],
+  "properties": {
+    "title": { "type": "string" },
+    "story": { "type": "string" },
+    "usedVocabulary": { "type": "array", "items": { "type": "string" } },
+    "usedGrammarPoints": { "type": "array", "items": { "type": "string" } },
+    "potentiallyNewLanguage": { "type": "array", "items": { "type": "string" } },
+    "summary": { "type": "string" },
+    "newWords": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["word", "definition"],
+        "properties": {
+          "word": { "type": "string" },
+          "definition": { "type": "string" }
+        }
+      }
+    },
+    "wordGlosses": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["word", "gloss"],
+        "properties": {
+          "word": { "type": "string" },
+          "gloss": { "type": "string" }
+        }
+      }
+    },
+    "storyState": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["characters", "setting", "plotSoFar"],
+      "properties": {
+        "characters": { "type": "string" },
+        "setting": { "type": "string" },
+        "plotSoFar": { "type": "string" }
+      }
+    }
+  }
+}
+""",
+        [PromptKeys.ComicSchema] = """
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["title", "panels", "potentiallyNewLanguage", "summary", "newWords", "wordGlosses", "storyState"],
+  "properties": {
+    "title": { "type": "string" },
+    "panels": {
+      "type": "array",
+      "minItems": 4,
+      "maxItems": 6,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["scene", "lines"],
+        "properties": {
+          "scene": { "type": "string" },
+          "lines": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["speaker", "text"],
+              "properties": {
+                "speaker": { "type": "string" },
+                "text": { "type": "string" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "potentiallyNewLanguage": { "type": "array", "items": { "type": "string" } },
+    "summary": { "type": "string" },
+    "newWords": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["word", "definition"],
+        "properties": {
+          "word": { "type": "string" },
+          "definition": { "type": "string" }
+        }
+      }
+    },
+    "wordGlosses": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["word", "gloss"],
+        "properties": {
+          "word": { "type": "string" },
+          "gloss": { "type": "string" }
+        }
+      }
+    },
+    "storyState": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["characters", "setting", "plotSoFar"],
+      "properties": {
+        "characters": { "type": "string" },
+        "setting": { "type": "string" },
+        "plotSoFar": { "type": "string" }
+      }
+    }
+  }
+}
+""",
+        [PromptKeys.StorySystem] = """
+You are Vocabula's story writer. You write one chapter at a time of an ongoing beginner-level story in the language the learner is studying, using only the vocabulary and grammar supplied for that learner. You always answer with the supplied JSON schema, exactly and nothing else.
+""",
+        [PromptKeys.StoryMalformedFeedback] = """
+Your previous answer was not valid JSON (it was cut off or malformed). Return the COMPLETE JSON object now - every required field filled in, nothing before the opening brace and nothing after the closing brace.
+""",
+        [PromptKeys.ExtractSchema] = """
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["targetLanguage", "sourceSummary", "vocabulary", "grammarPoints", "uncertainItems"],
+  "properties": {
+    "targetLanguage": { "type": "string" },
+    "sourceSummary": { "type": "string" },
+    "vocabulary": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["term", "baseForm", "meaning", "partOfSpeech", "evidence"],
+        "properties": {
+          "term": { "type": "string" },
+          "baseForm": { "type": "string" },
+          "meaning": { "type": "string" },
+          "partOfSpeech": { "type": "string" },
+          "evidence": { "type": "string" }
+        }
+      }
+    },
+    "grammarPoints": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "explanation", "examples"],
+        "properties": {
+          "name": { "type": "string" },
+          "explanation": { "type": "string" },
+          "examples": { "type": "array", "items": { "type": "string" } }
+        }
+      }
+    },
+    "uncertainItems": { "type": "array", "items": { "type": "string" } }
+  }
+}
+""",
+        [PromptKeys.StoryConstraints] = """
+STRICT CONSTRAINTS: 1. Write at beginner level with short, simple sentences. 2. LENGTH: write the chapter as 2 to 5 paragraphs separated by a blank line, roughly 120 to 250 words in total. Aim for 3 or 4 paragraphs; the more vocabulary is supplied below, the longer the chapter may be, and with very little vocabulary 2 paragraphs are enough. Every paragraph must move the story forward — never pad with repetition. 3. Write the title of THIS chapter in {targetLanguage} (never in another language), maximum 4 words, favouring words from the supplied vocabulary. 4. Use ONLY the vocabulary and grammar supplied below, plus the basic function words needed to form sentences. 5. You may use AT MOST 3 words that are not in the supplied lists. Count them before answering: if you find more than 3, rewrite the chapter with simpler wording instead of answering. List every such word in potentiallyNewLanguage. 6. If the chapter contains dialogue, put every spoken line on its own line, starting with an em dash followed by a space (example: — Hej, säger Anna.). 7. Include at most one emoji in the chapter. 8. Do not claim an item was used unless it appears in the story. 9. Write in the summary field 1 to 3 short sentences in {targetLanguage} at the learner's level, recapping what happened in this chapter, so the next chapter can continue the story. 10. Never list proper nouns (people's names, place names) in newWords or potentiallyNewLanguage — they are not vocabulary to learn; reuse the same character names as earlier chapters. Every word of a supplied multi-word entry counts as known (knowing 'Vad heter du?' means 'heter' is known). There are no unimportant words: every word of the story that is not in the supplied lists and not a proper noun must appear in potentiallyNewLanguage and newWords, with no exception — even words that look basic or international. Every entry in newWords is a content word that appears in the story and is not already known, with a short {definitionLanguage} definition a beginner can understand. 11. In wordGlosses, give a short word-level {definitionLanguage} gloss for EVERY supplied-vocabulary word that appears in the story (example: bor -> live; Solna -> Solna, an area of Stockholm). A supplied word that appears in the story without a gloss is an error — always include it. The gloss is for the single word, never the notebook's full phrase translation. 12. CONTINUITY: continue exactly from the story state below — same characters with the same traits, same setting, no contradictions with earlier chapters (a dog never becomes a human, nobody orders a drink they cannot have). If no story state is supplied (first chapter), create it from this chapter. Return the UPDATED storyState (characters, setting, plotSoFar including this chapter) in the storyState field. 13. GENRE: write this chapter in the {genre} genre (adventure = an exciting quest, horror = suspenseful and a little scary, comedy = light and funny, romance = tender and warm). Keep the beginner level and every other constraint.
+
+
+""",
+        [PromptKeys.StoryUser] = """
+{continuation}{targetLanguage}.
+{constraints}{previousSummarySection}{storyStateSection}{acquiredSection}Approved notebook knowledge:
+{knowledgeJson}
+""",
+        [PromptKeys.ComicConstraints] = """
+STRICT CONSTRAINTS: 1. Write at beginner level with short, simple sentences in the dialogue. 2. COMIC FORMAT: 4 to 6 panels. Each panel has a scene and lines. The scene is ONE short narration sentence in {targetLanguage} at beginner level, using ONLY the supplied vocabulary, describing what happens in that panel - the app displays it as a caption between the panels, so write real narration, not a label. Each line is a speaker (a character name from the story state) and their spoken text. Every panel must move the story forward - never pad with repetition. Every line must be a logical, in-character reply to what was just said, in CORRECT {targetLanguage} grammar (for example in Swedish 'Han heter...' answers 'Vad heter du?' from the other person - never 'Jag heter han'). Check every line for logic and grammar before answering. Alternate speakers naturally: each line is the logical reply of the right character, and no single character may speak more than half of all lines in the strip. 3. Write the title of THIS chapter in {targetLanguage}, maximum 4 words, favouring words from the supplied vocabulary. 4. Use ONLY the vocabulary and grammar supplied below, plus the basic function words needed to form sentences. 5. You may use AT MOST 3 words that are not in the supplied lists across ALL panels; Count them before answering: if you find more than 3, rewrite with simpler wording instead of answering. List every such word in potentiallyNewLanguage - an unknown word that is NOT listed is a critical error. 6. Do not claim an item was used unless it appears in a line. 7. Write in the summary field 1 to 3 short sentences in {targetLanguage} at the learner's level, recapping what happened in this chapter, so the next chapter can continue the story. 8. Never list proper nouns (people's names, place names) in newWords or potentiallyNewLanguage; reuse the same character names as the story state. Every word of a supplied multi-word entry counts as known. There are no unimportant words: every word of the dialogue that is not in the supplied lists and not a proper noun must appear in potentiallyNewLanguage and newWords, with no exception. Every entry in newWords is a content word that appears in a line and is not already known, with a short {definitionLanguage} definition a beginner can understand. 9. In wordGlosses, give a short word-level {definitionLanguage} gloss for EVERY supplied-vocabulary word that appears in the dialogue. A supplied word that appears without a gloss is an error - always include it. The gloss is for the single word, never the notebook's full phrase translation. 10. CONTINUITY: continue exactly from the story state below - same characters with the same traits, same setting, no contradictions with earlier chapters. If no story state is supplied (first chapter), create it from this chapter. Return the UPDATED storyState (characters, setting, plotSoFar including this chapter). 11. GENRE: write this chapter in the {genre} genre (adventure = an exciting quest, horror = suspenseful and a little scary, comedy = light and funny, romance = tender and warm). Keep the beginner level and every other constraint.
+
+
+""",
+        [PromptKeys.ComicUser] = """
+{continuation}{targetLanguage}.
+{constraints}{previousSummarySection}{storyStateSection}{acquiredSection}Approved notebook knowledge:
+{knowledgeJson}
+""",
+        [PromptKeys.StoryRewriteFeedback] = """
+Your chapter uses more than {maxNewWords} words that are not in the supplied lists: {newWords}. Rewrite the chapter with the same constraints and the same JSON output format, replacing these words with supplied vocabulary wherever possible. Keep the same story and the same summary, and keep the requested length (2 to 5 paragraphs) — do not shorten the chapter.
+""",
+        [PromptKeys.ExtractUser] = """
+Analyze this language-learning notebook page. {languageContext}Extract only vocabulary and grammar supported by visible evidence. Preserve the studied-language spelling. Give meanings and explanations in {definitionLanguage}. Put unreadable or ambiguous content in uncertainItems instead of guessing. Return JSON matching the supplied schema.
+""",
+    };
+
+    public static string Get(string key) =>
+        All.TryGetValue(key, out var content)
+            ? content
+            : throw new KeyNotFoundException($"No default prompt for key '{key}'.");
+}
+
+/// <summary>Serves the built-in defaults; used in tests/CLI and as fallback.</summary>
+public sealed class DefaultPromptStore : IPromptStore
+{
+    public static readonly DefaultPromptStore Instance = new();
+
+    public Task<string> GetAsync(string key, CancellationToken cancellationToken = default) =>
+        Task.FromResult(DefaultPrompts.Get(key));
+}

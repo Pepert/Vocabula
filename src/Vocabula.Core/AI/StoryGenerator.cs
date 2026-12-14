@@ -6,135 +6,11 @@ namespace Vocabula.Core.AI;
 
 public sealed class StoryGenerator : IStoryGenerator
 {
-    private const string StorySchema = "{\n" +
-        "  \"type\": \"object\",\n" +
-        "  \"additionalProperties\": false,\n" +
-        "  \"required\": [\"title\", \"story\", \"usedVocabulary\", \"usedGrammarPoints\", \"potentiallyNewLanguage\", \"summary\", \"newWords\", \"wordGlosses\", \"storyState\"],\n" +
-        "  \"properties\": {\n" +
-        "    \"title\": { \"type\": \"string\" },\n" +
-        "    \"story\": { \"type\": \"string\" },\n" +
-        "    \"usedVocabulary\": { \"type\": \"array\", \"items\": { \"type\": \"string\" } },\n" +
-        "    \"usedGrammarPoints\": { \"type\": \"array\", \"items\": { \"type\": \"string\" } },\n" +
-        "    \"potentiallyNewLanguage\": { \"type\": \"array\", \"items\": { \"type\": \"string\" } },\n" +
-        "    \"summary\": { \"type\": \"string\" },\n" +
-        "    \"newWords\": {\n" +
-        "      \"type\": \"array\",\n" +
-        "      \"items\": {\n" +
-        "        \"type\": \"object\",\n" +
-        "        \"additionalProperties\": false,\n" +
-        "        \"required\": [\"word\", \"definition\"],\n" +
-        "        \"properties\": {\n" +
-        "          \"word\": { \"type\": \"string\" },\n" +
-        "          \"definition\": { \"type\": \"string\" }\n" +
-        "        }\n" +
-        "      }\n" +
-        "    },\n" +
-        "    \"wordGlosses\": {\n" +
-        "      \"type\": \"array\",\n" +
-        "      \"items\": {\n" +
-        "        \"type\": \"object\",\n" +
-        "        \"additionalProperties\": false,\n" +
-        "        \"required\": [\"word\", \"gloss\"],\n" +
-        "        \"properties\": {\n" +
-        "          \"word\": { \"type\": \"string\" },\n" +
-        "          \"gloss\": { \"type\": \"string\" }\n" +
-        "        }\n" +
-        "      }\n" +
-        "    },\n" +
-        "    \"storyState\": {\n" +
-        "      \"type\": \"object\",\n" +
-        "      \"additionalProperties\": false,\n" +
-        "      \"required\": [\"characters\", \"setting\", \"plotSoFar\"],\n" +
-        "      \"properties\": {\n" +
-        "        \"characters\": { \"type\": \"string\" },\n" +
-        "        \"setting\": { \"type\": \"string\" },\n" +
-        "        \"plotSoFar\": { \"type\": \"string\" }\n" +
-        "      }\n" +
-        "    }\n" +
-        "  }\n" +
-        "}";
-
-    private const string ComicSchema = "{\n" +
-        "  \"type\": \"object\",\n" +
-        "  \"additionalProperties\": false,\n" +
-        "  \"required\": [\"title\", \"panels\", \"potentiallyNewLanguage\", \"summary\", \"newWords\", \"wordGlosses\", \"storyState\"],\n" +
-        "  \"properties\": {\n" +
-        "    \"title\": { \"type\": \"string\" },\n" +
-        "    \"panels\": {\n" +
-        "      \"type\": \"array\",\n" +
-        "      \"minItems\": 4,\n" +
-        "      \"maxItems\": 6,\n" +
-        "      \"items\": {\n" +
-        "        \"type\": \"object\",\n" +
-        "        \"additionalProperties\": false,\n" +
-        "        \"required\": [\"scene\", \"lines\"],\n" +
-        "        \"properties\": {\n" +
-        "          \"scene\": { \"type\": \"string\" },\n" +
-        "          \"lines\": {\n" +
-        "            \"type\": \"array\",\n" +
-        "            \"items\": {\n" +
-        "              \"type\": \"object\",\n" +
-        "              \"additionalProperties\": false,\n" +
-        "              \"required\": [\"speaker\", \"text\"],\n" +
-        "              \"properties\": {\n" +
-        "                \"speaker\": { \"type\": \"string\" },\n" +
-        "                \"text\": { \"type\": \"string\" }\n" +
-        "              }\n" +
-        "            }\n" +
-        "          }\n" +
-        "        }\n" +
-        "      }\n" +
-        "    },\n" +
-        "    \"potentiallyNewLanguage\": { \"type\": \"array\", \"items\": { \"type\": \"string\" } },\n" +
-        "    \"summary\": { \"type\": \"string\" },\n" +
-        "    \"newWords\": {\n" +
-        "      \"type\": \"array\",\n" +
-        "      \"items\": {\n" +
-        "        \"type\": \"object\",\n" +
-        "        \"additionalProperties\": false,\n" +
-        "        \"required\": [\"word\", \"definition\"],\n" +
-        "        \"properties\": {\n" +
-        "          \"word\": { \"type\": \"string\" },\n" +
-        "          \"definition\": { \"type\": \"string\" }\n" +
-        "        }\n" +
-        "      }\n" +
-        "    },\n" +
-        "    \"wordGlosses\": {\n" +
-        "      \"type\": \"array\",\n" +
-        "      \"items\": {\n" +
-        "        \"type\": \"object\",\n" +
-        "        \"additionalProperties\": false,\n" +
-        "        \"required\": [\"word\", \"gloss\"],\n" +
-        "        \"properties\": {\n" +
-        "          \"word\": { \"type\": \"string\" },\n" +
-        "          \"gloss\": { \"type\": \"string\" }\n" +
-        "        }\n" +
-        "      }\n" +
-        "    },\n" +
-        "    \"storyState\": {\n" +
-        "      \"type\": \"object\",\n" +
-        "      \"additionalProperties\": false,\n" +
-        "      \"required\": [\"characters\", \"setting\", \"plotSoFar\"],\n" +
-        "      \"properties\": {\n" +
-        "        \"characters\": { \"type\": \"string\" },\n" +
-        "        \"setting\": { \"type\": \"string\" },\n" +
-        "        \"plotSoFar\": { \"type\": \"string\" }\n" +
-        "      }\n" +
-        "    }\n" +
-        "  }\n" +
-        "}";
-
     private const double Temperature = 0.4;
 
     // A system role anchors instruction-following better than a single
     // user message: the model must obey the constraints below and answer
     // with the JSON schema, nothing else.
-    private const string SystemMessage =
-        "You are Vocabula's story writer. You write one chapter at a time of an ongoing "
-        + "beginner-level story in the language the learner is studying, using only the "
-        + "vocabulary and grammar supplied for that learner. You always answer with the "
-        + "supplied JSON schema, exactly and nothing else.";
-
     // The new-word limit is enforced in code; the model gets this many
     // chances to rewrite before the latest attempt is returned as-is.
     private const int MaxRewrites = 2;
@@ -150,6 +26,7 @@ public sealed class StoryGenerator : IStoryGenerator
 
     private readonly IMistralClient _mistralClient;
     private readonly string _storyModel;
+    private readonly IPromptStore _prompts;
 
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
     {
@@ -157,13 +34,14 @@ public sealed class StoryGenerator : IStoryGenerator
         WriteIndented = true
     };
 
-    public StoryGenerator(IMistralClient mistralClient, string storyModel)
+    public StoryGenerator(IMistralClient mistralClient, string storyModel, IPromptStore? prompts = null)
     {
         ArgumentNullException.ThrowIfNull(mistralClient);
         ArgumentException.ThrowIfNullOrWhiteSpace(storyModel);
 
         _mistralClient = mistralClient;
         _storyModel = storyModel;
+        _prompts = prompts ?? DefaultPromptStore.Instance;
     }
 
     public async Task<GeneratedStory> GenerateAsync(
@@ -195,9 +73,12 @@ public sealed class StoryGenerator : IStoryGenerator
 
         var messages = new List<object>
         {
-            new { role = "system", content = SystemMessage },
-            new { role = "user", content = BuildUserPrompt(knowledge, knowledgeJson, previousStorySummary, acquiredVocabulary, acquiredGrammar, definitionLanguage, previousStoryState, genre) }
+            new { role = "system", content = await _prompts.GetAsync(PromptKeys.StorySystem, cancellationToken) },
+            new { role = "user", content = await BuildUserPromptAsync(knowledge, knowledgeJson, previousStorySummary, acquiredVocabulary, acquiredGrammar, definitionLanguage, previousStoryState, genre, cancellationToken) }
         };
+
+        var storySchema = await _prompts.GetAsync(PromptKeys.StorySchema, cancellationToken);
+        var malformedFeedback = await _prompts.GetAsync(PromptKeys.StoryMalformedFeedback, cancellationToken);
 
         var rewrites = 0;
         GeneratedStory story;
@@ -210,7 +91,7 @@ public sealed class StoryGenerator : IStoryGenerator
                 messages = messages.ToList(),
                 temperature = Temperature,
                 max_tokens = StoryMaxTokens,
-                response_format = StructuredOutput("generated_story", StorySchema)
+                response_format = StructuredOutput("generated_story", storySchema)
             };
 
             try
@@ -222,7 +103,7 @@ public sealed class StoryGenerator : IStoryGenerator
                 // Malformed/truncated answer (e.g. cut by the output cap):
                 // ask once more for the complete JSON instead of failing.
                 rewrites++;
-                messages.Add(new { role = "user", content = MalformedJsonFeedback });
+                messages.Add(new { role = "user", content = malformedFeedback });
                 continue;
             }
 
@@ -253,7 +134,7 @@ public sealed class StoryGenerator : IStoryGenerator
 
             rewrites++;
             messages.Add(new { role = "assistant", content = JsonSerializer.Serialize(story, JsonOptions) });
-            messages.Add(new { role = "user", content = BuildRewriteFeedback(newWords) });
+            messages.Add(new { role = "user", content = await BuildRewriteFeedbackAsync(newWords, null, cancellationToken) });
         }
     }
 
@@ -280,9 +161,12 @@ public sealed class StoryGenerator : IStoryGenerator
 
         var messages = new List<object>
         {
-            new { role = "system", content = SystemMessage },
-            new { role = "user", content = BuildComicPrompt(knowledge, knowledgeJson, previousStorySummary, acquiredVocabulary, acquiredGrammar, definitionLanguage, previousStoryState, genre) }
+            new { role = "system", content = await _prompts.GetAsync(PromptKeys.StorySystem, cancellationToken) },
+            new { role = "user", content = await BuildComicPromptAsync(knowledge, knowledgeJson, previousStorySummary, acquiredVocabulary, acquiredGrammar, definitionLanguage, previousStoryState, genre, cancellationToken) }
         };
+
+        var comicSchema = await _prompts.GetAsync(PromptKeys.ComicSchema, cancellationToken);
+        var malformedFeedback = await _prompts.GetAsync(PromptKeys.StoryMalformedFeedback, cancellationToken);
 
         var rewrites = 0;
         ComicStrip comic;
@@ -294,7 +178,7 @@ public sealed class StoryGenerator : IStoryGenerator
                 messages = messages.ToList(),
                 temperature = Temperature,
                 max_tokens = ComicMaxTokens,
-                response_format = StructuredOutput("comic_strip", ComicSchema)
+                response_format = StructuredOutput("comic_strip", comicSchema)
             };
 
             try
@@ -304,7 +188,7 @@ public sealed class StoryGenerator : IStoryGenerator
             catch (JsonException) when (rewrites < MaxRewrites)
             {
                 rewrites++;
-                messages.Add(new { role = "user", content = MalformedJsonFeedback });
+                messages.Add(new { role = "user", content = malformedFeedback });
                 continue;
             }
 
@@ -331,7 +215,7 @@ public sealed class StoryGenerator : IStoryGenerator
 
             rewrites++;
             messages.Add(new { role = "assistant", content = JsonSerializer.Serialize(comic, JsonOptions) });
-            messages.Add(new { role = "user", content = BuildRewriteFeedback(newWords, speakerFeedback) });
+            messages.Add(new { role = "user", content = await BuildRewriteFeedbackAsync(newWords, speakerFeedback, cancellationToken) });
         }
     }
 
@@ -363,7 +247,7 @@ public sealed class StoryGenerator : IStoryGenerator
             : null;
     }
 
-    private static string BuildComicPrompt(
+    private async Task<string> BuildComicPromptAsync(
         NotebookKnowledge knowledge,
         string knowledgeJson,
         string? previousStorySummary,
@@ -371,70 +255,39 @@ public sealed class StoryGenerator : IStoryGenerator
         IReadOnlyList<string>? acquiredGrammar,
         string definitionLanguage,
         string? previousStoryState,
-        string? genre)
+        string? genre,
+        CancellationToken cancellationToken)
     {
         var continuationInstruction = string.IsNullOrWhiteSpace(previousStorySummary)
             ? "Write the first chapter of a simple beginner COMIC STRIP in "
             : "Continue the following story with its next chapter, as a comic strip, at the same simple beginner level, in ";
 
-        var constraints =
-            "STRICT CONSTRAINTS: " +
-            "1. Write at beginner level with short, simple sentences in the dialogue. " +
-            "2. COMIC FORMAT: 4 to 6 panels. Each panel has a scene and lines. " +
-            "The scene is ONE short narration sentence in " + knowledge.TargetLanguage + " at beginner level, using ONLY the supplied vocabulary, " +
-            "describing what happens in that panel - the app displays it as a caption between the panels, so write real narration, not a label. " +
-            "Each line is a speaker (a character name from the story state) and their spoken text. " +
-            "Every panel must move the story forward - never pad with repetition. " +
-            "Every line must be a logical, in-character reply to what was just said, in CORRECT " + knowledge.TargetLanguage + " grammar " +
-            "(for example in Swedish 'Han heter...' answers 'Vad heter du?' from the other person - never 'Jag heter han'). " +
-            "Check every line for logic and grammar before answering. " +
-            "Alternate speakers naturally: each line is the logical reply of the right character, and no single character may speak more than half of all lines in the strip. " +
-            "3. Write the title of THIS chapter in " + knowledge.TargetLanguage + ", maximum 4 words, favouring words from the supplied vocabulary. " +
-            "4. Use ONLY the vocabulary and grammar supplied below, plus the basic function words needed to form sentences. " +
-            "5. You may use AT MOST 3 words that are not in the supplied lists across ALL panels; " +
-            "Count them before answering: if you find more than 3, rewrite with simpler wording instead of answering. " +
-            "List every such word in potentiallyNewLanguage - an unknown word that is NOT listed is a critical error. " +
-            "6. Do not claim an item was used unless it appears in a line. " +
-            "7. Write in the summary field 1 to 3 short sentences in " + knowledge.TargetLanguage + " " +
-            "at the learner's level, recapping what happened in this chapter, so the next chapter can continue the story. " +
-            "8. Never list proper nouns (people's names, place names) in newWords or potentiallyNewLanguage; " +
-            "reuse the same character names as the story state. " +
-            "Every word of a supplied multi-word entry counts as known. " +
-            "There are no unimportant words: every word of the dialogue that is not in the supplied lists and not a proper noun " +
-            "must appear in potentiallyNewLanguage and newWords, with no exception. " +
-            "Every entry in newWords is a content word that appears in a line and is not already known, " +
-            "with a short " + definitionLanguage + " definition a beginner can understand. " +
-            "9. In wordGlosses, give a short word-level " + definitionLanguage + " gloss for EVERY supplied-vocabulary word that appears in the dialogue. " +
-            "A supplied word that appears without a gloss is an error - always include it. " +
-            "The gloss is for the single word, never the notebook's full phrase translation. " +
-            "10. CONTINUITY: continue exactly from the story state below - same characters with the same traits, same setting, " +
-            "no contradictions with earlier chapters. If no story state is supplied (first chapter), create it from this chapter. " +
-            "Return the UPDATED storyState (characters, setting, plotSoFar including this chapter). " +
-            "11. GENRE: write this chapter in the " + StoryGenres.Normalize(genre) + " genre " +
-            "(adventure = an exciting quest, horror = suspenseful and a little scary, comedy = light and funny, " +
-            "romance = tender and warm). Keep the beginner level and every other constraint.\n\n";
+        var constraintsTemplate = await _prompts.GetAsync(PromptKeys.ComicConstraints, cancellationToken);
+        var constraints = PromptFill.Fill(constraintsTemplate, new Dictionary<string, string>
+        {
+            ["targetLanguage"] = knowledge.TargetLanguage,
+            ["definitionLanguage"] = definitionLanguage,
+            ["genre"] = StoryGenres.Normalize(genre)
+        });
 
-        var acquiredSection =
-            acquiredVocabulary is { Count: > 0 } || acquiredGrammar is { Count: > 0 }
-                ? "Vocabulary and grammar the learner has already acquired (reuse these first):\n" +
-                  string.Join(", ", acquiredVocabulary ?? []) +
-                  (acquiredGrammar is { Count: > 0 } ? "\nGrammar: " + string.Join(", ", acquiredGrammar) : "") +
-                  "\n\n"
-                : "";
-
-        return continuationInstruction + knowledge.TargetLanguage +
-               ".\n" + constraints +
-               (string.IsNullOrWhiteSpace(previousStorySummary)
-                   ? ""
-                   : "Story so far (last chapter summary):\n" + previousStorySummary + "\n\n") +
-               (string.IsNullOrWhiteSpace(previousStoryState)
-                   ? ""
-                   : "Story state so far (JSON):\n" + previousStoryState + "\n\n") +
-               acquiredSection +
-               "Approved notebook knowledge:\n" + knowledgeJson;
+        var userTemplate = await _prompts.GetAsync(PromptKeys.ComicUser, cancellationToken);
+        return PromptFill.Fill(userTemplate, new Dictionary<string, string>
+        {
+            ["continuation"] = continuationInstruction,
+            ["targetLanguage"] = knowledge.TargetLanguage,
+            ["constraints"] = constraints,
+            ["previousSummarySection"] = string.IsNullOrWhiteSpace(previousStorySummary)
+                ? ""
+                : "Story so far (last chapter summary):\n" + previousStorySummary + "\n\n",
+            ["storyStateSection"] = string.IsNullOrWhiteSpace(previousStoryState)
+                ? ""
+                : "Story state so far (JSON):\n" + previousStoryState + "\n\n",
+            ["acquiredSection"] = BuildAcquiredSection(acquiredVocabulary, acquiredGrammar),
+            ["knowledgeJson"] = knowledgeJson
+        });
     }
 
-    private static string BuildUserPrompt(
+    private async Task<string> BuildUserPromptAsync(
         NotebookKnowledge knowledge,
         string knowledgeJson,
         string? previousStorySummary,
@@ -442,82 +295,55 @@ public sealed class StoryGenerator : IStoryGenerator
         IReadOnlyList<string>? acquiredGrammar,
         string definitionLanguage,
         string? previousStoryState,
-        string? genre)
+        string? genre,
+        CancellationToken cancellationToken)
     {
         var continuationInstruction = string.IsNullOrWhiteSpace(previousStorySummary)
             ? "Write the first chapter of a simple beginner story in "
             : "Continue the following story with its next chapter, at the same simple beginner level, in ";
 
-        var constraints =
-            "STRICT CONSTRAINTS: " +
-            "1. Write at beginner level with short, simple sentences. " +
-            "2. LENGTH: write the chapter as 2 to 5 paragraphs separated by a blank line, roughly 120 to 250 words in total. " +
-            "Aim for 3 or 4 paragraphs; the more vocabulary is supplied below, the longer the chapter may be, and with very little vocabulary 2 paragraphs are enough. " +
-            "Every paragraph must move the story forward — never pad with repetition. " +
-            "3. Write the title of THIS chapter in " + knowledge.TargetLanguage + " (never in another language), " +
-            "maximum 4 words, favouring words from the supplied vocabulary. " +
-            "4. Use ONLY the vocabulary and grammar supplied below, plus the basic function words needed to form sentences. " +
-            "5. You may use AT MOST 3 words that are not in the supplied lists. " +
-            "Count them before answering: if you find more than 3, rewrite the chapter with simpler wording instead of answering. " +
-            "List every such word in potentiallyNewLanguage. " +
-            "6. If the chapter contains dialogue, put every spoken line on its own line, " +
-            "starting with an em dash followed by a space (example: — Hej, säger Anna.). " +
-            "7. Include at most one emoji in the chapter. " +
-            "8. Do not claim an item was used unless it appears in the story. " +
-            "9. Write in the summary field 1 to 3 short sentences in " + knowledge.TargetLanguage + " " +
-            "at the learner's level, recapping what happened in this chapter, so the next chapter can continue the story. " +
-            "10. Never list proper nouns (people's names, place names) in newWords or potentiallyNewLanguage — " +
-            "they are not vocabulary to learn; reuse the same character names as earlier chapters. " +
-            "Every word of a supplied multi-word entry counts as known (knowing 'Vad heter du?' means 'heter' is known). " +
-            "There are no unimportant words: every word of the story that is not in the supplied lists and not a proper noun " +
-            "must appear in potentiallyNewLanguage and newWords, with no exception — even words that look basic or international. " +
-            "Every entry in newWords is a content word that appears in the story and is not already known, " +
-            "with a short " + definitionLanguage + " definition a beginner can understand. " +
-            "11. In wordGlosses, give a short word-level " + definitionLanguage + " gloss for EVERY supplied-vocabulary word that appears in the story " +
-            "(example: bor -> live; Solna -> Solna, an area of Stockholm). " +
-            "A supplied word that appears in the story without a gloss is an error — always include it. " +
-            "The gloss is for the single word, never the notebook's full phrase translation. " +
-            "12. CONTINUITY: continue exactly from the story state below — same characters with the same traits, " +
-            "same setting, no contradictions with earlier chapters (a dog never becomes a human, nobody orders " +
-            "a drink they cannot have). If no story state is supplied (first chapter), create it from this chapter. " +
-            "Return the UPDATED storyState (characters, setting, plotSoFar including this chapter) in the storyState field. " +
-            "13. GENRE: write this chapter in the " + StoryGenres.Normalize(genre) + " genre " +
-            "(adventure = an exciting quest, horror = suspenseful and a little scary, comedy = light and funny, " +
-            "romance = tender and warm). Keep the beginner level and every other constraint.\n\n";
+        var constraintsTemplate = await _prompts.GetAsync(PromptKeys.StoryConstraints, cancellationToken);
+        var constraints = PromptFill.Fill(constraintsTemplate, new Dictionary<string, string>
+        {
+            ["targetLanguage"] = knowledge.TargetLanguage,
+            ["definitionLanguage"] = definitionLanguage,
+            ["genre"] = StoryGenres.Normalize(genre)
+        });
 
-        var acquiredSection =
-            acquiredVocabulary is { Count: > 0 } || acquiredGrammar is { Count: > 0 }
-                ? "Vocabulary and grammar the learner has already acquired (reuse these first):\n" +
-                  string.Join(", ", acquiredVocabulary ?? []) +
-                  (acquiredGrammar is { Count: > 0 } ? "\nGrammar: " + string.Join(", ", acquiredGrammar) : "") +
-                  "\n\n"
-                : "";
-
-        return continuationInstruction + knowledge.TargetLanguage +
-               ".\n" + constraints +
-               (string.IsNullOrWhiteSpace(previousStorySummary)
-                   ? ""
-                   : "Story so far (last chapter summary):\n" + previousStorySummary + "\n\n") +
-               (string.IsNullOrWhiteSpace(previousStoryState)
-                   ? ""
-                   : "Story state so far (JSON):\n" + previousStoryState + "\n\n") +
-               acquiredSection +
-               "Approved notebook knowledge:\n" + knowledgeJson;
+        var userTemplate = await _prompts.GetAsync(PromptKeys.StoryUser, cancellationToken);
+        return PromptFill.Fill(userTemplate, new Dictionary<string, string>
+        {
+            ["continuation"] = continuationInstruction,
+            ["targetLanguage"] = knowledge.TargetLanguage,
+            ["constraints"] = constraints,
+            ["previousSummarySection"] = string.IsNullOrWhiteSpace(previousStorySummary)
+                ? ""
+                : "Story so far (last chapter summary):\n" + previousStorySummary + "\n\n",
+            ["storyStateSection"] = string.IsNullOrWhiteSpace(previousStoryState)
+                ? ""
+                : "Story state so far (JSON):\n" + previousStoryState + "\n\n",
+            ["acquiredSection"] = BuildAcquiredSection(acquiredVocabulary, acquiredGrammar),
+            ["knowledgeJson"] = knowledgeJson
+        });
     }
 
-    private const string MalformedJsonFeedback =
-        "Your previous answer was not valid JSON (it was cut off or malformed). " +
-        "Return the COMPLETE JSON object now - every required field filled in, " +
-        "nothing before the opening brace and nothing after the closing brace.";
+    private static string BuildAcquiredSection(IReadOnlyList<string>? acquiredVocabulary, IReadOnlyList<string>? acquiredGrammar) =>
+        acquiredVocabulary is { Count: > 0 } || acquiredGrammar is { Count: > 0 }
+            ? "Vocabulary and grammar the learner has already acquired (reuse these first):\n" +
+              string.Join(", ", acquiredVocabulary ?? []) +
+              (acquiredGrammar is { Count: > 0 } ? "\nGrammar: " + string.Join(", ", acquiredGrammar) : "") +
+              "\n\n"
+            : "";
 
-    private static string BuildRewriteFeedback(IReadOnlyList<string> newWords, string? speakerFeedback = null)
+    private async Task<string> BuildRewriteFeedbackAsync(
+        IReadOnlyList<string> newWords, string? speakerFeedback, CancellationToken cancellationToken)
     {
-        var feedback = "Your chapter uses more than " + StoryWordChecker.MaxNewWordsPerChapter +
-               " words that are not in the supplied lists: " + string.Join(", ", newWords) + ". " +
-               "Rewrite the chapter with the same constraints and the same JSON output format, " +
-               "replacing these words with supplied vocabulary wherever possible. " +
-               "Keep the same story and the same summary, and keep the requested length " +
-               "(2 to 5 paragraphs) — do not shorten the chapter.";
+        var template = await _prompts.GetAsync(PromptKeys.StoryRewriteFeedback, cancellationToken);
+        var feedback = PromptFill.Fill(template, new Dictionary<string, string>
+        {
+            ["maxNewWords"] = StoryWordChecker.MaxNewWordsPerChapter.ToString(),
+            ["newWords"] = string.Join(", ", newWords)
+        });
         return speakerFeedback == null ? feedback : feedback + " " + speakerFeedback;
     }
 

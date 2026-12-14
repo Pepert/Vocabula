@@ -18,6 +18,7 @@ public sealed class VocabulaDbContext : DbContext
     public DbSet<Story> Stories { get; set; } = null!;
     public DbSet<StoryChapter> StoryChapters { get; set; } = null!;
     public DbSet<ChapterNewWord> ChapterNewWords { get; set; } = null!;
+    public DbSet<PromptTemplate> PromptTemplates { get; set; } = null!;
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {

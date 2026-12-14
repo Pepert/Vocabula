@@ -5,45 +5,6 @@ namespace Vocabula.Core.AI;
 
 public sealed class NotebookKnowledgeExtractor : INotebookKnowledgeExtractor
 {
-    private const string KnowledgeSchema = "{\n" +
-        "  \"type\": \"object\",\n" +
-        "  \"additionalProperties\": false,\n" +
-        "  \"required\": [\"targetLanguage\", \"sourceSummary\", \"vocabulary\", \"grammarPoints\", \"uncertainItems\"],\n" +
-        "  \"properties\": {\n" +
-        "    \"targetLanguage\": { \"type\": \"string\" },\n" +
-        "    \"sourceSummary\": { \"type\": \"string\" },\n" +
-        "    \"vocabulary\": {\n" +
-        "      \"type\": \"array\",\n" +
-        "      \"items\": {\n" +
-        "        \"type\": \"object\",\n" +
-        "        \"additionalProperties\": false,\n" +
-        "        \"required\": [\"term\", \"baseForm\", \"meaning\", \"partOfSpeech\", \"evidence\"],\n" +
-        "        \"properties\": {\n" +
-        "          \"term\": { \"type\": \"string\" },\n" +
-        "          \"baseForm\": { \"type\": \"string\" },\n" +
-        "          \"meaning\": { \"type\": \"string\" },\n" +
-        "          \"partOfSpeech\": { \"type\": \"string\" },\n" +
-        "          \"evidence\": { \"type\": \"string\" }\n" +
-        "        }\n" +
-        "      }\n" +
-        "    },\n" +
-        "    \"grammarPoints\": {\n" +
-        "      \"type\": \"array\",\n" +
-        "      \"items\": {\n" +
-        "        \"type\": \"object\",\n" +
-        "        \"additionalProperties\": false,\n" +
-        "        \"required\": [\"name\", \"explanation\", \"examples\"],\n" +
-        "        \"properties\": {\n" +
-        "          \"name\": { \"type\": \"string\" },\n" +
-        "          \"explanation\": { \"type\": \"string\" },\n" +
-        "          \"examples\": { \"type\": \"array\", \"items\": { \"type\": \"string\" } }\n" +
-        "        }\n" +
-        "      }\n" +
-        "    },\n" +
-        "    \"uncertainItems\": { \"type\": \"array\", \"items\": { \"type\": \"string\" } }\n" +
-        "  }\n" +
-        "}";
-
     private readonly IMistralClient _mistralClient;
     private readonly string _visionModel;
 
@@ -53,13 +14,16 @@ public sealed class NotebookKnowledgeExtractor : INotebookKnowledgeExtractor
         WriteIndented = true
     };
 
-    public NotebookKnowledgeExtractor(IMistralClient mistralClient, string visionModel)
+    private readonly IPromptStore _prompts;
+
+    public NotebookKnowledgeExtractor(IMistralClient mistralClient, string visionModel, IPromptStore? prompts = null)
     {
         ArgumentNullException.ThrowIfNull(mistralClient);
         ArgumentException.ThrowIfNullOrWhiteSpace(visionModel);
 
         _mistralClient = mistralClient;
         _visionModel = visionModel;
+        _prompts = prompts ?? DefaultPromptStore.Instance;
     }
 
     // The extractor uses the chat/completions vision API: the image and the
@@ -90,6 +54,14 @@ public sealed class NotebookKnowledgeExtractor : INotebookKnowledgeExtractor
             : "The notebook teaches " + expectedLanguageName + "; treat any page that is "
               + "clearly not written in it as uncertain. ";
 
+        var userTemplate = await _prompts.GetAsync(PromptKeys.ExtractUser, cancellationToken);
+        var userText = PromptFill.Fill(userTemplate, new Dictionary<string, string>
+        {
+            ["languageContext"] = languageContext,
+            ["definitionLanguage"] = definitionLanguage
+        });
+        var knowledgeSchema = await _prompts.GetAsync(PromptKeys.ExtractSchema, cancellationToken);
+
         var request = new
         {
             model = _visionModel,
@@ -103,11 +75,7 @@ public sealed class NotebookKnowledgeExtractor : INotebookKnowledgeExtractor
                         new
                         {
                             type = "text",
-                            text = "Analyze this language-learning notebook page. " + languageContext +
-                                   "Extract only vocabulary and " +
-                                   "grammar supported by visible evidence. Preserve the studied-language spelling. " +
-                                   "Give meanings and explanations in " + definitionLanguage + ". Put unreadable or ambiguous content " +
-                                   "in uncertainItems instead of guessing. Return JSON matching the supplied schema."
+                            text = userText
                         },
                         new
                         {
@@ -118,7 +86,7 @@ public sealed class NotebookKnowledgeExtractor : INotebookKnowledgeExtractor
                 }
             },
             temperature = 0,
-            response_format = StructuredOutput("notebook_knowledge", KnowledgeSchema)
+            response_format = StructuredOutput("notebook_knowledge", knowledgeSchema)
         };
 
         return await _mistralClient.SendAsync<NotebookKnowledge>(request, JsonOptions, "v1/chat/completions", cancellationToken);
