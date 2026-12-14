@@ -12,7 +12,7 @@ namespace Vocabula.Core.AI;
 /// Comic renderer calling the OpenAI Images API directly
 /// (POST https://api.openai.com/v1/images/generations). One chapter = ONE
 /// tall vertical page image: the whole chapter script is sent as a single
-/// structured webtoon prompt (ComicPagePrompt) with model gpt-image-2.6-flare
+/// plain-text webtoon prompt (ComicPagePrompt) with model gpt-image-2.6-flare
 /// at low quality, so the page is drawn in one call - consistent characters
 /// and lettered speech bubbles across the whole chapter, no overlay needed.
 /// </summary>

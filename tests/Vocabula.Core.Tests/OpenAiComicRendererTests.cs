@@ -50,16 +50,43 @@ public sealed class OpenAiComicRendererTests
         Assert.Contains("\"quality\":\"low\"", call.Body);
         Assert.Contains("\"size\":\"1024x1536\"", call.Body);
         using var bodyJson = JsonDocument.Parse(call.Body);
-        using var promptJson = JsonDocument.Parse(bodyJson.RootElement.GetProperty("prompt").GetString()!);
-        Assert.Equal("webtoon", promptJson.RootElement.GetProperty("layout").GetString());
-        Assert.Equal("Swedish", promptJson.RootElement.GetProperty("language").GetString());
-        Assert.Contains("comedy manga", promptJson.RootElement.GetProperty("style").GetString());
-        Assert.Contains("Sara, Erik", promptJson.RootElement.GetProperty("characters").GetString());
-        var panels = promptJson.RootElement.GetProperty("panels");
-        Assert.Equal(2, panels.GetArrayLength());
-        Assert.Equal("Scen 1", panels[0].GetProperty("scene").GetString());
-        Assert.Equal("Sara", panels[0].GetProperty("dialogue")[0].GetProperty("speaker").GetString());
-        Assert.Equal("Replik 1 åäö.", panels[0].GetProperty("dialogue")[0].GetProperty("text").GetString());
+        var prompt = bodyJson.RootElement.GetProperty("prompt").GetString()!;
+
+        // Plain numbered prose lines, not JSON: the image model ignores a
+        // JSON panel script and fills panels with genre clichés.
+        Assert.StartsWith("Draw a comedy manga", prompt);
+        Assert.Contains("in Swedish with EXACTLY 2 panels", prompt);
+        Assert.Contains("Characters: Sara, Erik. Setting: Stockholm.", prompt);
+        Assert.Contains("Panel 1: Scen 1. Sara: \"Replik 1 åäö.\".", prompt);
+        Assert.Contains("Panel 2: Scen 2. Sara: \"Replik 2 åäö.\".", prompt);
+        Assert.Contains("Draw ONLY these 2 panels in order.", prompt);
+        Assert.Contains("Letter EXACTLY the quoted lines word for word in Swedish.", prompt);
+        Assert.Contains("Do not add scenes, panels, or dialogue.", prompt);
+    }
+
+    [Fact]
+    public async Task RenderPanelsAsync_MultiSpeakerPanel_RendersEveryQuotedLineInOrder()
+    {
+        var handler = new StubHandler();
+        var renderer = CreateRenderer(handler);
+        var comic = new ComicStrip(
+            "Hej",
+            [new ComicPanel("De pratar", [new ComicLine("Lena", "Hej!"), new ComicLine("Erik", "Hej då!")])],
+            ["heter"],
+            "De träffas.",
+            [new NewWordDefinition("heter", "is called")],
+            [],
+            new StoryState("Lena, Erik", "Göteborg", "Kapitel 1."));
+
+        await renderer.RenderPanelsAsync(comic, "Swedish", "romance");
+
+        var call = Assert.Single(handler.Requests);
+        using var bodyJson = JsonDocument.Parse(call.Body);
+        var prompt = bodyJson.RootElement.GetProperty("prompt").GetString()!;
+        Assert.Contains("romance manga", prompt);
+        Assert.Contains("Panel 1: De pratar. Lena: \"Hej!\". Erik: \"Hej då!\".", prompt);
+        Assert.Contains("Draw ONLY these 1 panels in order.", prompt);
+        Assert.Contains("Letter EXACTLY the quoted lines word for word in Swedish.", prompt);
     }
 
     [Fact]

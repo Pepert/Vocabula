@@ -1,34 +1,41 @@
-using System.Text.Json;
+using System.Text;
 using Vocabula.Core.Models;
 
 namespace Vocabula.Core.AI;
 
 /// <summary>
-/// Builds the single structured prompt that turns a whole chapter into ONE
-/// tall webtoon page image. Shared by every <see cref="IComicImageRenderer"/>
-/// so an A/B between providers compares the exact same prompt.
+/// Builds the single prompt that turns a whole chapter into ONE tall webtoon
+/// page image. Shared by every <see cref="IComicImageRenderer"/> so an A/B
+/// between providers compares the exact same prompt.
+/// The image model ignores a JSON panel script and fills panels with genre
+/// clichés, so panels are rendered as plain numbered prose lines plus a hard
+/// rule. The JSON schema stays in DefaultPrompts for text/comic script
+/// generation only.
 /// </summary>
 internal static class ComicPagePrompt
 {
-    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
-
     public static string Build(ComicStrip comic, string targetLanguage, string? genre)
     {
-        // The whole chapter goes into one prompt, structured like the manual
-        // console test: layout/style/language/characters/panels. The dialogue
-        // is lettered into the bubbles by the model, exactly as written.
-        return JsonSerializer.Serialize(new
+        var sb = new StringBuilder();
+        sb.AppendLine($"Draw a {GenreStyle(genre)} webtoon page in {targetLanguage} with EXACTLY {comic.Panels.Count} panels, stacked vertically in order.");
+        sb.AppendLine();
+        sb.AppendLine($"Characters: {comic.StoryState.Characters}. Setting: {comic.StoryState.Setting}.");
+        sb.AppendLine();
+        for (var i = 0; i < comic.Panels.Count; i++)
         {
-            layout = "webtoon",
-            style = GenreStyle(genre),
-            language = targetLanguage,
-            characters = $"{comic.StoryState.Characters}. Setting: {comic.StoryState.Setting}.",
-            panels = comic.Panels.Select(panel => new
+            var panel = comic.Panels[i];
+            sb.Append($"Panel {i + 1}: {panel.Scene}.");
+            foreach (var line in panel.Lines)
             {
-                scene = panel.Scene,
-                dialogue = panel.Lines.Select(line => new { speaker = line.Speaker, text = line.Text }).ToList()
-            }).ToList()
-        }, JsonOptions);
+                sb.Append($" {line.Speaker}: \"{line.Text}\".");
+            }
+            sb.AppendLine();
+        }
+        sb.AppendLine();
+        sb.Append($"Draw ONLY these {comic.Panels.Count} panels in order. ");
+        sb.Append($"Letter EXACTLY the quoted lines word for word in {targetLanguage}. ");
+        sb.Append("Do not add scenes, panels, or dialogue.");
+        return sb.ToString();
     }
 
     private static string GenreStyle(string? genre) => genre switch
