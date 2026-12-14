@@ -10,11 +10,11 @@ Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "Vocabula.Api", "src\Vocabul
 EndProject
 Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "Vocabula.Core.Tests", "tests\Vocabula.Core.Tests\Vocabula.Core.Tests.csproj", "{F1C08053-89D1-4D24-8396-14631467899D}"
 EndProject
-Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "Vocabula.Api.Tests", "tests\Vocabula.Api.Tests\Vocabula.Api.Tests.csproj", "{00000000-0000-0000-0000-000000000000}"
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "Vocabula.Api.Tests", "tests\Vocabula.Api.Tests\Vocabula.Api.Tests.csproj", "{27E8D793-885C-4044-AACB-DB67FF5DFC8A}"
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Vocabula.Infrastructure", "src\Vocabula.Infrastructure\Vocabula.Infrastructure.csproj", "{680E435B-3FA1-4929-90C1-32DC7FA10CC7}"
 EndProject
-Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "Vocabula.Infrastructure.Tests", "tests\Vocabula.Infrastructure.Tests\Vocabula.Infrastructure.Tests.csproj", "{11C08053-89D1-4D24-8396-14631467899I}"
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "Vocabula.Infrastructure.Tests", "tests\Vocabula.Infrastructure.Tests\Vocabula.Infrastructure.Tests.csproj", "{CD84D256-065F-42D2-BAE4-9FD35DC4D143}"
 EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
@@ -42,14 +42,14 @@ Global
 		{680E435B-3FA1-4929-90C1-32DC7FA10CC7}.Debug|AnyCPU.Build.0 = Debug|Any CPU
 		{680E435B-3FA1-4929-90C1-32DC7FA10CC7}.Release|AnyCPU.ActiveCfg = Release|Any CPU
 		{680E435B-3FA1-4929-90C1-32DC7FA10CC7}.Release|AnyCPU.Build.0 = Release|Any CPU
-		{00000000-0000-0000-0000-000000000000}.Debug|AnyCPU.ActiveCfg = Debug|AnyCPU
-		{00000000-0000-0000-0000-000000000000}.Debug|AnyCPU.Build.0 = Debug|AnyCPU
-		{00000000-0000-0000-0000-000000000000}.Release|AnyCPU.ActiveCfg = Release|AnyCPU
-		{00000000-0000-0000-0000-000000000000}.Release|AnyCPU.Build.0 = Release|AnyCPU
-		{11C08053-89D1-4D24-8396-14631467899I}.Debug|AnyCPU.ActiveCfg = Debug|AnyCPU
-		{11C08053-89D1-4D24-8396-14631467899I}.Debug|AnyCPU.Build.0 = Debug|AnyCPU
-		{11C08053-89D1-4D24-8396-14631467899I}.Release|AnyCPU.ActiveCfg = Release|AnyCPU
-		{11C08053-89D1-4D24-8396-14631467899I}.Release|AnyCPU.Build.0 = Release|AnyCPU
+		{27E8D793-885C-4044-AACB-DB67FF5DFC8A}.Debug|AnyCPU.ActiveCfg = Debug|AnyCPU
+		{27E8D793-885C-4044-AACB-DB67FF5DFC8A}.Debug|AnyCPU.Build.0 = Debug|AnyCPU
+		{27E8D793-885C-4044-AACB-DB67FF5DFC8A}.Release|AnyCPU.ActiveCfg = Release|AnyCPU
+		{27E8D793-885C-4044-AACB-DB67FF5DFC8A}.Release|AnyCPU.Build.0 = Release|AnyCPU
+		{CD84D256-065F-42D2-BAE4-9FD35DC4D143}.Debug|AnyCPU.ActiveCfg = Debug|AnyCPU
+		{CD84D256-065F-42D2-BAE4-9FD35DC4D143}.Debug|AnyCPU.Build.0 = Debug|AnyCPU
+		{CD84D256-065F-42D2-BAE4-9FD35DC4D143}.Release|AnyCPU.ActiveCfg = Release|AnyCPU
+		{CD84D256-065F-42D2-BAE4-9FD35DC4D143}.Release|AnyCPU.Build.0 = Release|AnyCPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
