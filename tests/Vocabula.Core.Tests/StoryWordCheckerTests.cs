@@ -57,9 +57,14 @@ public sealed class StoryWordCheckerTests
         Assert.True(StoryWordChecker.IsFunctionWord("the", "en"));
         Assert.True(StoryWordChecker.IsFunctionWord("est", "fr"));
         Assert.True(StoryWordChecker.IsFunctionWord("pero", "es"));
+        Assert.True(StoryWordChecker.IsFunctionWord("è", "it"));
+        Assert.False(StoryWordChecker.IsFunctionWord("è", "sv"));
 
         var englishNewWords = StoryWordChecker.FindNewWords("The cat and the dog.", ["cat"], "en");
         Assert.Equal(["dog"], englishNewWords);
+
+        var italianNewWords = StoryWordChecker.FindNewWords("Il gatto è nero.", ["gatto"], "it");
+        Assert.Equal(["nero"], italianNewWords);
     }
 
     [Fact]

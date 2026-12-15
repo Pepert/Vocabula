@@ -101,6 +101,34 @@ public static class StoryWordChecker
             "en", "de", "a", "con", "para", "sin", "sobre", "entre", "hasta", "desde",
             "hola", "gracias"
         },
+        ["it"] = new(StringComparer.Ordinal)
+        {
+            // pronouns (incl. definite articles and clitic pronouns)
+            "io", "tu", "lui", "lei", "noi", "voi", "loro",
+            "mi", "ti", "ci", "vi", "si", "lo", "la", "li", "le", "gli", "ne",
+            "il", "i", "un", "uno", "una",
+            // possessives and demonstratives
+            "mio", "mia", "miei", "mie", "tuo", "tua", "tuoi", "tue", "suo", "sua", "suoi", "sue",
+            "nostro", "nostra", "nostri", "nostre", "vostro", "vostra", "vostri", "vostre",
+            "questo", "questa", "questi", "queste", "quello", "quella", "quelli", "quelle",
+            // copulas and auxiliaries
+            "sono", "sei", "è", "siamo", "siete", "essere", "ero", "era", "erano",
+            "ho", "hai", "ha", "abbiamo", "avete", "hanno", "avere", "avevo", "aveva",
+            "posso", "puoi", "può", "possiamo", "potete", "possono", "potere",
+            "voglio", "vuoi", "vuole", "vogliamo", "volete", "vogliono", "volere",
+            "faccio", "fai", "fa", "facciamo", "fate", "fanno", "fare",
+            "vado", "vai", "va", "andiamo", "andate", "vanno", "andare",
+            // conjunctions and common particles
+            "e", "o", "ma", "però", "non", "sì", "anche", "solo", "ora", "qui", "lì",
+            "se", "più", "meno", "molto", "bene", "male",
+            "tutto", "tutti", "tutta", "tutte", "sempre", "mai", "adesso",
+            // prepositions and particles
+            "in", "su", "con", "per", "tra", "fra", "da", "di", "a",
+            "dal", "dello", "della", "dei", "degli", "delle", "al", "nel", "sul",
+            "ciao", "grazie", "prego",
+            // question words
+            "cosa", "che", "chi", "come", "dove", "quando", "perché", "quale", "quali", "quanto", "quanta"
+        },
     };
 
     /// <summary>
