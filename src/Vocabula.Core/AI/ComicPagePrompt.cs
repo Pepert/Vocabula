@@ -20,6 +20,10 @@ internal static class ComicPagePrompt
         sb.AppendLine($"Draw a {GenreStyle(genre)} webtoon page in {targetLanguage} with EXACTLY {comic.Panels.Count} panels, stacked vertically in order.");
         sb.AppendLine();
         sb.AppendLine($"Characters: {comic.StoryState.Characters}. Setting: {comic.StoryState.Setting}.");
+        if (!string.IsNullOrWhiteSpace(comic.StoryState.Clothes))
+        {
+            sb.AppendLine($"Clothes: {comic.StoryState.Clothes}.");
+        }
         sb.AppendLine();
         for (var i = 0; i < comic.Panels.Count; i++)
         {

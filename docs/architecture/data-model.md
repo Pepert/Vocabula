@@ -184,7 +184,7 @@ Current tables:
 | `learning_sources` | Uploaded notebook photos and their processing status |
 | `vocabulary_items` | Extracted/learned words per profile; optional `chapter_id` backlink (SetNull on chapter delete) |
 | `grammar_points` | Extracted grammar points per profile |
-| `stories` | One evolving story per profile; `current_summary` + `story_state` (JSON) for continuity |
+| `stories` | One evolving story per profile; `current_summary` + `story_state` (JSON: characters, setting, clothes, plotSoFar) for continuity |
 | `story_chapters` | Chapters: text, `comic` JSON, `comic_image` (base64 list), `comic_image_status`, recap |
 | `chapter_new_words` | Words highlighted per chapter (AI-introduced vs extracted) |
 | `prompt_templates` | Versioned LLM prompts: `(key, version)` PK, `content`, `is_active` (one active per key), `note`; standalone, cached 10 min by `PromptStore`, edited via SQL without redeploy |
