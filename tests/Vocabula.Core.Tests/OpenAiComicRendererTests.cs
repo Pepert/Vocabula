@@ -20,7 +20,7 @@ public sealed class OpenAiComicRendererTests
             "De träffas.",
             [new NewWordDefinition("heter", "is called")],
             [],
-            new StoryState("Sara, Erik", "Stockholm", "Chapter 1.", "Sara: red sweater, jeans. Erik: black jacket."));
+            new StoryState("Sara, Erik", "Stockholm", "Chapter 1.", "Sara: red sweater, jeans. Erik: black jacket.", "Sara: ponytail. Erik: short black hair."));
     }
 
     private static OpenAiComicRenderer CreateRenderer(StubHandler handler)
@@ -58,10 +58,14 @@ public sealed class OpenAiComicRendererTests
         Assert.Contains("in Swedish with EXACTLY 2 panels", prompt);
         Assert.Contains("Characters: Sara, Erik. Setting: Stockholm.", prompt);
         Assert.Contains("Clothes: Sara: red sweater, jeans. Erik: black jacket.", prompt);
+        Assert.Contains("Appearance: Sara: ponytail. Erik: short black hair.", prompt);
+        Assert.Contains("never chibi", prompt);
         Assert.Contains("Panel 1: Scen 1. Sara: \"Replik 1 åäö.\".", prompt);
         Assert.Contains("Panel 2: Scen 2. Sara: \"Replik 2 åäö.\".", prompt);
         Assert.Contains("Draw ONLY these 2 panels in order.", prompt);
         Assert.Contains("Letter EXACTLY the quoted lines word for word in Swedish.", prompt);
+        Assert.Contains("Each quoted line is spoken ONLY by its named speaker", prompt);
+        Assert.Contains("Every person named in a panel's scene must appear in that panel, drawn exactly once.", prompt);
         Assert.Contains("Do not add scenes, panels, or dialogue.", prompt);
     }
 

@@ -265,10 +265,10 @@ public sealed class StoriesController : ControllerBase
                 Id = Guid.NewGuid(),
                 StoryId = storyEntity.Id,
                 ChapterNumber = nextChapterNumber,
-                Title = title,
-                Content = content,
+                Title = GeneratedTextSanitizer.Sanitize(title),
+                Content = GeneratedTextSanitizer.Sanitize(content),
                 Comic = comicJson,
-                ResultingSummary = summary,
+                ResultingSummary = GeneratedTextSanitizer.Sanitize(summary),
                 CreatedAt = DateTimeOffset.UtcNow
             };
             _dbContext.StoryChapters.Add(chapter);

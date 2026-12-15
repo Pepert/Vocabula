@@ -198,7 +198,7 @@ public sealed class StoryGeneratorTests
             .EnumerateArray()
             .Select(required => required.GetString()));
         var state = schema.GetProperty("properties").GetProperty("storyState");
-        foreach (var field in new[] { "characters", "setting", "plotSoFar", "clothes" })
+        foreach (var field in new[] { "characters", "setting", "plotSoFar", "clothes", "appearance" })
         {
             Assert.Contains(field, state.GetProperty("required")
                 .EnumerateArray()
