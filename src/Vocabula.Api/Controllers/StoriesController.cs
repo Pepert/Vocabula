@@ -162,6 +162,14 @@ public sealed class StoriesController : ControllerBase
             var allAcquiredVocabulary = acquiredVocabulary.Concat(previousChapterWords).ToList();
 
             var generateStopwatch = Stopwatch.StartNew();
+            // Chapter number is needed BEFORE generation: the genre beat
+            // sheet for this chapter is injected into the prompt.
+            var storyIdForChapterCount = storyEntity?.Id;
+            var maxChapterSoFar = await _dbContext.StoryChapters
+                .Where(sc => sc.StoryId == storyIdForChapterCount)
+                .Select(sc => sc.ChapterNumber)
+                .ToListAsync(cancellationToken);
+            int nextChapterNumber = (maxChapterSoFar.Count == 0 ? 0 : maxChapterSoFar.Max()) + 1;
             // The account's language wins over whatever the client sends:
             // chapters are always written in the language the user is
             // learning, with definitions in their UI language. Format and
@@ -192,6 +200,7 @@ public sealed class StoriesController : ControllerBase
                     definitionLanguage,
                     storyEntity?.StoryState,
                     genre,
+                    nextChapterNumber,
                     cancellationToken);
                 title = comic.Title;
                 // The chapter content is the dialogue transcript, so the
@@ -215,6 +224,7 @@ public sealed class StoriesController : ControllerBase
                     definitionLanguage,
                     storyEntity?.StoryState,
                     genre,
+                    nextChapterNumber,
                     cancellationToken);
                 title = story.Title;
                 content = story.Story;
@@ -236,12 +246,6 @@ public sealed class StoriesController : ControllerBase
                 _dbContext.Stories.Add(storyEntity);
             }
 
-            // Calculate next chapter number
-            var maxChapter = await _dbContext.StoryChapters
-                .Where(sc => sc.StoryId == storyEntity.Id)
-                .Select(sc => sc.ChapterNumber)
-                .ToListAsync(cancellationToken);
-            int nextChapterNumber = (maxChapter.Count == 0 ? 0 : maxChapter.Max()) + 1;
             generateStopwatch.Stop();
             _logger.LogInformation(
                 "Story generation (chapter {ChapterNumber}) took {ElapsedMs} ms",

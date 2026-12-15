@@ -883,6 +883,63 @@ public sealed class StoryGeneratorTests
         ConfirmThenRewrite(client.Requests[2], firstOffending: "Overlimit chapter two");
     }
 
+
+    [Fact]
+    public async Task GenerateAsync_InjectsGenreBeatForTheChapterNumber()
+    {
+        var client = new RecordingMistralClient();
+        client.Enqueue(ValidStory());
+        var generator = new StoryGenerator(client, "mistral-medium-latest");
+
+        await generator.GenerateAsync(Knowledge, "sv", genre: "romance", chapterNumber: 4, cancellationToken: default);
+
+        var content = MessageContent(client);
+        Assert.Contains("STORY BEAT for chapter 4:", content);
+        Assert.Contains("first kiss", content);
+        Assert.Contains("story state always wins", content);
+    }
+
+    [Fact]
+    public async Task GenerateAsync_ChapterBeyondTheSheet_UsesDefaultBeat()
+    {
+        var client = new RecordingMistralClient();
+        client.Enqueue(ValidStory());
+        var generator = new StoryGenerator(client, "mistral-medium-latest");
+
+        await generator.GenerateAsync(Knowledge, "sv", genre: "horror", chapterNumber: 12, cancellationToken: default);
+
+        var content = MessageContent(client);
+        Assert.Contains("STORY BEAT for chapter 12:", content);
+        Assert.Contains("raises the tension", content);
+    }
+
+    [Fact]
+    public async Task GenerateAsync_WithoutChapterNumber_InjectsNoBeat()
+    {
+        var client = new RecordingMistralClient();
+        client.Enqueue(ValidStory());
+        var generator = new StoryGenerator(client, "mistral-medium-latest");
+
+        await generator.GenerateAsync(Knowledge, "sv", genre: "comedy", cancellationToken: default);
+
+        Assert.DoesNotContain("STORY BEAT", MessageContent(client));
+    }
+
+    [Fact]
+    public async Task GenerateComicAsync_InjectsBeatAndLineLengthCap()
+    {
+        var client = new RecordingMistralClient();
+        client.Enqueue(ComicSample());
+        var generator = new StoryGenerator(client, "mistral-medium-latest");
+
+        await generator.GenerateComicAsync(Knowledge, "sv", genre: "adventure", chapterNumber: 7, cancellationToken: default);
+
+        var content = ComicMessageContent(client);
+        Assert.Contains("STORY BEAT for chapter 7:", content);
+        Assert.Contains("separated or trapped", content);
+        Assert.Contains("at most 8 words", content);
+    }
+
     private static void ConfirmThenRewrite(object request, string firstOffending)
     {
         // The attempt that broke the cap is replayed as the assistant message.

@@ -53,6 +53,7 @@ public sealed class StoryGenerator : IStoryGenerator
         string? definitionLanguageName = null,
         string? previousStoryState = null,
         string? genre = null,
+        int? chapterNumber = null,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(knowledge);
@@ -74,7 +75,7 @@ public sealed class StoryGenerator : IStoryGenerator
         var messages = new List<object>
         {
             new { role = "system", content = await _prompts.GetAsync(PromptKeys.StorySystem, cancellationToken) },
-            new { role = "user", content = await BuildUserPromptAsync(knowledge, knowledgeJson, previousStorySummary, acquiredVocabulary, acquiredGrammar, definitionLanguage, previousStoryState, genre, cancellationToken) }
+            new { role = "user", content = await BuildUserPromptAsync(knowledge, knowledgeJson, previousStorySummary, acquiredVocabulary, acquiredGrammar, definitionLanguage, previousStoryState, genre, chapterNumber, cancellationToken) }
         };
 
         var storySchema = await _prompts.GetAsync(PromptKeys.StorySchema, cancellationToken);
@@ -147,6 +148,7 @@ public sealed class StoryGenerator : IStoryGenerator
         string? definitionLanguageName = null,
         string? previousStoryState = null,
         string? genre = null,
+        int? chapterNumber = null,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(knowledge);
@@ -162,7 +164,7 @@ public sealed class StoryGenerator : IStoryGenerator
         var messages = new List<object>
         {
             new { role = "system", content = await _prompts.GetAsync(PromptKeys.StorySystem, cancellationToken) },
-            new { role = "user", content = await BuildComicPromptAsync(knowledge, knowledgeJson, previousStorySummary, acquiredVocabulary, acquiredGrammar, definitionLanguage, previousStoryState, genre, cancellationToken) }
+            new { role = "user", content = await BuildComicPromptAsync(knowledge, knowledgeJson, previousStorySummary, acquiredVocabulary, acquiredGrammar, definitionLanguage, previousStoryState, genre, chapterNumber, cancellationToken) }
         };
 
         var comicSchema = await _prompts.GetAsync(PromptKeys.ComicSchema, cancellationToken);
@@ -256,6 +258,7 @@ public sealed class StoryGenerator : IStoryGenerator
         string definitionLanguage,
         string? previousStoryState,
         string? genre,
+        int? chapterNumber,
         CancellationToken cancellationToken)
     {
         var continuationInstruction = string.IsNullOrWhiteSpace(previousStorySummary)
@@ -282,6 +285,7 @@ public sealed class StoryGenerator : IStoryGenerator
             ["storyStateSection"] = string.IsNullOrWhiteSpace(previousStoryState)
                 ? ""
                 : "Story state so far (JSON):\n" + previousStoryState + "\n\n",
+            ["beatSection"] = await BuildBeatSectionAsync(chapterNumber, genre, cancellationToken),
             ["acquiredSection"] = BuildAcquiredSection(acquiredVocabulary, acquiredGrammar),
             ["knowledgeJson"] = knowledgeJson
         });
@@ -296,6 +300,7 @@ public sealed class StoryGenerator : IStoryGenerator
         string definitionLanguage,
         string? previousStoryState,
         string? genre,
+        int? chapterNumber,
         CancellationToken cancellationToken)
     {
         var continuationInstruction = string.IsNullOrWhiteSpace(previousStorySummary)
@@ -322,9 +327,56 @@ public sealed class StoryGenerator : IStoryGenerator
             ["storyStateSection"] = string.IsNullOrWhiteSpace(previousStoryState)
                 ? ""
                 : "Story state so far (JSON):\n" + previousStoryState + "\n\n",
+            ["beatSection"] = await BuildBeatSectionAsync(chapterNumber, genre, cancellationToken),
             ["acquiredSection"] = BuildAcquiredSection(acquiredVocabulary, acquiredGrammar),
             ["knowledgeJson"] = knowledgeJson
         });
+    }
+
+    /// <summary>Selects the genre beat for the chapter being written and
+    /// formats it as a prompt section. Empty when no chapter number or no
+    /// beat sheet exists, so older callers behave exactly as before.</summary>
+    private async Task<string> BuildBeatSectionAsync(int? chapterNumber, string? genre, CancellationToken cancellationToken)
+    {
+        if (chapterNumber is not { } number)
+        {
+            return "";
+        }
+
+        var sheet = await _prompts.GetAsync(PromptKeys.Beats(StoryGenres.Normalize(genre)), cancellationToken);
+        var beat = SelectBeat(sheet, number);
+        return beat == null
+            ? ""
+            : $"STORY BEAT for chapter {number}: {beat}\nThe story state always wins: bend this beat to fit what has already happened, never contradict it.\n\n";
+    }
+
+    /// <summary>Beat sheets are lines of "N: beat" plus a "default:" line for
+    /// chapters beyond the sheet; the exact chapter number wins over default.</summary>
+    private static string? SelectBeat(string sheet, int chapterNumber)
+    {
+        string? fallback = null;
+        foreach (var rawLine in sheet.Split('\n'))
+        {
+            var line = rawLine.Trim();
+            var colon = line.IndexOf(':');
+            if (colon <= 0)
+            {
+                continue;
+            }
+
+            var key = line[..colon].Trim();
+            var text = line[(colon + 1)..].Trim();
+            if (key.Equals("default", StringComparison.OrdinalIgnoreCase))
+            {
+                fallback ??= text;
+            }
+            else if (int.TryParse(key, out var n) && n == chapterNumber)
+            {
+                return text;
+            }
+        }
+
+        return fallback;
     }
 
     private static string BuildAcquiredSection(IReadOnlyList<string>? acquiredVocabulary, IReadOnlyList<string>? acquiredGrammar) =>
@@ -344,7 +396,7 @@ public sealed class StoryGenerator : IStoryGenerator
             ["maxNewWords"] = StoryWordChecker.MaxNewWordsPerChapter.ToString(),
             ["newWords"] = string.Join(", ", newWords)
         });
-        return speakerFeedback == null ? feedback : feedback + " " + speakerFeedback;
+        return (speakerFeedback == null ? feedback : feedback + " " + speakerFeedback) + " Keep the story beat of this chapter (see the beat section in the request above).";
     }
 
     private static IEnumerable<string> CollectAllowedTerms(
