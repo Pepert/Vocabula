@@ -54,18 +54,21 @@ public sealed class OpenAiComicRendererTests
 
         // Plain numbered prose lines, not JSON: the image model ignores a
         // JSON panel script and fills panels with genre clichés.
-        Assert.StartsWith("Draw a comedy manga", prompt);
+        Assert.StartsWith("Draw a classic gag comedy manga", prompt);
         Assert.Contains("in Swedish with EXACTLY 2 panels", prompt);
         Assert.Contains("Characters: Sara, Erik. Setting: Stockholm.", prompt);
         Assert.Contains("Clothes: Sara: red sweater, jeans. Erik: black jacket.", prompt);
         Assert.Contains("Appearance: Sara: ponytail. Erik: short black hair.", prompt);
-        Assert.Contains("never chibi", prompt);
+        Assert.Contains("classic gag comedy manga", prompt);
+        Assert.Contains("chibi-leaning", prompt);
+        Assert.Contains("same style in every panel", prompt);
         Assert.Contains("Panel 1: Scen 1. Sara: \"Replik 1 åäö.\".", prompt);
         Assert.Contains("Panel 2: Scen 2. Sara: \"Replik 2 åäö.\".", prompt);
         Assert.Contains("Draw ONLY these 2 panels in order.", prompt);
         Assert.Contains("Letter EXACTLY the quoted lines word for word in Swedish.", prompt);
         Assert.Contains("Each quoted line is spoken ONLY by its named speaker", prompt);
         Assert.Contains("Every person named in a panel's scene must appear in that panel, drawn exactly once.", prompt);
+        Assert.Contains("never change hairstyle, hair length or color, facial features, or outfit", prompt);
         Assert.Contains("Do not add scenes, panels, or dialogue.", prompt);
     }
 
@@ -88,7 +91,7 @@ public sealed class OpenAiComicRendererTests
         var call = Assert.Single(handler.Requests);
         using var bodyJson = JsonDocument.Parse(call.Body);
         var prompt = bodyJson.RootElement.GetProperty("prompt").GetString()!;
-        Assert.Contains("romance manga", prompt);
+        Assert.Contains("shoujo manga", prompt);
         Assert.Contains("Panel 1: De pratar. Lena: \"Hej!\". Erik: \"Hej då!\".", prompt);
         Assert.Contains("Draw ONLY these 1 panels in order.", prompt);
         Assert.Contains("Letter EXACTLY the quoted lines word for word in Swedish.", prompt);

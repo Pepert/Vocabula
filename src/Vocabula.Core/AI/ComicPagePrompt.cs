@@ -44,17 +44,19 @@ internal static class ComicPagePrompt
         sb.Append($"Letter EXACTLY the quoted lines word for word in {targetLanguage}. ");
         sb.Append("Each quoted line is spoken ONLY by its named speaker, with the speech bubble attached to that character - no other character in the panel speaks. ");
         sb.Append("Every person named in a panel's scene must appear in that panel, drawn exactly once. ");
+        sb.Append("Characters, Appearance and Clothes are EXACT: never change hairstyle, hair length or color, facial features, or outfit. ");
         sb.Append("Do not add scenes, panels, or dialogue.");
         return sb.ToString();
     }
 
-    // The style line pins the look hard: without an explicit proportion
-    // rule the model drifts to chibi/round faces after a few pages.
+    // One classic, internally-consistent style per genre, pinned hard:
+    // without it the model drifts (rounder faces, changing hair) page to
+    // page. Comedy leans chibi on purpose - it is the gag style.
     private static string GenreStyle(string? genre) => genre switch
     {
-        "adventure" => "adventure manga: dynamic action poses, vibrant colors, bold black ink outlines, consistent adult manga proportions (never chibi or deformed), same style in every panel",
-        "horror"    => "horror manga: dark moody palette, dramatic shadows, bold black ink outlines, consistent adult manga proportions (never chibi or deformed), same style in every panel",
-        "romance"   => "romance manga: soft warm pastel palette, tender mood, clean ink lines, consistent adult manga proportions (never chibi or deformed), same style in every panel",
-        _           => "comedy manga: bright cheerful colors, expressive but adult manga proportions (never chibi or deformed), bold black ink outlines, same style in every panel"
+        "adventure" => "shonen adventure manga: dynamic action poses, vibrant colors, bold black ink outlines, heroic proportions, detailed backgrounds, same style in every panel",
+        "horror"    => "seinen horror manga: sharp angular faces, heavy dramatic shadows, desaturated dark palette, detailed ink crosshatching, same style in every panel",
+        "romance"   => "shoujo manga: large expressive sparkling eyes, soft screentone shading, delicate clean linework, warm pastel colors, same style in every panel",
+        _           => "classic gag comedy manga: bright cheerful colors, big expressive faces, slightly exaggerated chibi-leaning proportions, bold black ink outlines, same style in every panel"
     };
 }
