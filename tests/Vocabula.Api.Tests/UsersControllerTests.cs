@@ -234,6 +234,23 @@ public sealed class UsersControllerTests
     }
 
     [Fact]
+    public async Task UpdateLearningLanguage_Italian_IsAccepted()
+    {
+        using var factory = new AuthenticatedWebApplicationFactory();
+        using var client = factory.CreateClient();
+
+        var updated = await client.PatchAsJsonAsync(
+            "/api/users/me/learning-language",
+            new UpdateLearningLanguageRequestStub("it"));
+        Assert.Equal(HttpStatusCode.OK, updated.StatusCode);
+
+        var me = await (await client.GetAsync("/api/users/me"))
+            .Content.ReadFromJsonAsync<MeStub>(JsonOptions);
+        Assert.NotNull(me);
+        Assert.Equal("it", me.LearningLanguage);
+    }
+
+    [Fact]
     public async Task UpdateLearningLanguage_WithUnsupportedCode_Returns400()
     {
         using var factory = new AuthenticatedWebApplicationFactory();

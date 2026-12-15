@@ -17,6 +17,7 @@ public static class LearningLanguages
         new("fr", "French"),
         new("es", "Spanish"),
         new("sv", "Swedish"),
+        new("it", "Italian"),
     ];
 
     /// <summary>English name for a language code, or null if unsupported.</summary>

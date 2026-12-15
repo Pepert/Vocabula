@@ -97,7 +97,7 @@ Relationships between learning sources and extracted knowledge, and between stor
 
 ### Language scope
 
-- Accounts choose one learning language at a time (English, French, Spanish or Swedish) via `APP_USER.learning_language`; it drives the active learning profile behind knowledge extraction, story generation and the chapter list.
+- Accounts choose one learning language at a time (English, French, Spanish, Swedish or Italian) via `APP_USER.learning_language`; it drives the active learning profile behind knowledge extraction, story generation and the chapter list.
 - There is no `LANGUAGE` lookup table: a language catalogue in code (`Vocabula.Core.Languages.LearningLanguages`) validates codes and feeds the AI prompts.
 - `LEARNING_PROFILE.language_code` stores the studied language; every profile of a user is kept, so switching languages switches to that language's knowledge and chapters without losing anything.
 - The daily chapter quota is per user across all their learning profiles.
