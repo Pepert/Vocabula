@@ -21,4 +21,12 @@ public static class PromptKeys
 
     public const string ExtractUser = "extract.user";
     public const string ExtractSchema = "extract.schema";
+
+    /// <summary>Genre story-beat sheets ("beats.romance", ...): numbered lines
+    /// "N: beat for chapter N" plus a "default:" line for chapters beyond the
+    /// sheet. Content lives in prompt_templates so it can be tuned without a
+    /// deploy; the code only selects the line for the chapter being written.</summary>
+    public const string BeatsKeyPrefix = "beats.";
+
+    public static string Beats(string genre) => BeatsKeyPrefix + genre;
 }

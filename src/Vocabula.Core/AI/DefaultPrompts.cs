@@ -132,6 +132,58 @@ public static class DefaultPrompts
   }
 }
 """,
+        [PromptKeys.Beats("comedy")] = """
+1: The main character gets a silly goal or problem (win a contest, find a lost thing, fix something broken).
+2: The first attempt fails in a funny way.
+3: A friend tries to help but makes everything worse.
+4: Everything goes wrong at once - the funniest disaster yet.
+5: A small win that creates an even bigger problem.
+6: The problem peaks; the character thinks it is all over.
+7: A clever or lucky idea appears out of nowhere.
+8: The plan is ready - but someone spoils it at the last moment.
+9: The plan works, but not at all as expected.
+10: Happy ending with a joke, and a hint of a new problem.
+default: One funny development that moves the story forward, ending on a cliffhanger.
+""",
+        [PromptKeys.Beats("adventure")] = """
+1: The hero discovers something mysterious (a map, a message, a strange object).
+2: The quest begins; the first obstacle blocks the road.
+3: A new companion joins the journey.
+4: The first real danger - they barely escape.
+5: They reach a new place and learn an important secret.
+6: Something is stolen or broken; the trail of the antagonist appears.
+7: The group is separated or trapped.
+8: Someone makes a brave choice or sacrifice.
+9: The final confrontation with the antagonist begins.
+10: Victory - and a new mystery hints at the next adventure.
+default: One new obstacle or discovery that moves the quest forward, ending on a cliffhanger.
+""",
+        [PromptKeys.Beats("horror")] = """
+1: Something small but scary happens (a strange sound, a shadow, a missing object).
+2: The characters investigate and find a clue.
+3: Things get stranger - objects move or change at night.
+4: The characters are separated against their will.
+5: One character makes a frightening discovery.
+6: They try to leave, but the way out is gone.
+7: One character is locked in or trapped.
+8: They find out what the ghost or creature wants.
+9: The final scare - escape seems impossible.
+10: The antagonist is revealed and outsmarted; relief - but one last strange sound...
+default: One scary development that raises the tension, ending on a cliffhanger.
+""",
+        [PromptKeys.Beats("romance")] = """
+1: Two characters meet - a first spark or a funny first impression.
+2: They spend time together; trust grows in small moments.
+3: A first misunderstanding or a moment of jealousy.
+4: The first kiss - or almost: interrupted at the perfect moment.
+5: A date or a secret shared; they grow closer.
+6: A small conflict - feelings are hurt.
+7: Almost: a moment that nearly becomes more, then stops.
+8: The misunderstanding deepens; one of them thinks it is over.
+9: A sincere apology or confession - the grand gesture.
+10: A new character appears and flirts with one of them - the couple's future is suddenly unsure.
+default: One emotional development that moves the relationship forward, ending on a cliffhanger.
+""",
         [PromptKeys.StorySystem] = """
 You are Vocabula's story writer. You write one chapter at a time of an ongoing beginner-level story in the language the learner is studying, using only the vocabulary and grammar supplied for that learner. You always answer with the supplied JSON schema, exactly and nothing else.
 """,
@@ -185,17 +237,17 @@ STRICT CONSTRAINTS: 1. Write at beginner level with short, simple sentences. 2. 
 """,
         [PromptKeys.StoryUser] = """
 {continuation}{targetLanguage}.
-{constraints}{previousSummarySection}{storyStateSection}{acquiredSection}Approved notebook knowledge:
+{constraints}{previousSummarySection}{storyStateSection}{beatSection}{acquiredSection}Approved notebook knowledge:
 {knowledgeJson}
 """,
         [PromptKeys.ComicConstraints] = """
-STRICT CONSTRAINTS: 1. Write at beginner level with short, simple sentences in the dialogue. 2. COMIC FORMAT: 4 to 6 panels. Each panel has a scene and lines. The scene is ONE short narration sentence in {targetLanguage} at beginner level, using ONLY the supplied vocabulary, describing what happens in that panel - the app displays it as a caption between the panels, so write real narration, not a label. Each line is a speaker (a character name from the story state) and their spoken text. Every panel must move the story forward - never pad with repetition. Every line must be a logical, in-character reply to what was just said, in CORRECT {targetLanguage} grammar (for example in Swedish 'Han heter...' answers 'Vad heter du?' from the other person - never 'Jag heter han'). Check every line for logic and grammar before answering. Alternate speakers naturally: each line is the logical reply of the right character, and no single character may speak more than half of all lines in the strip. 3. Write the title of THIS chapter in {targetLanguage}, maximum 4 words, favouring words from the supplied vocabulary. 4. Use ONLY the vocabulary and grammar supplied below, plus the basic function words needed to form sentences. 5. You may use AT MOST 3 words that are not in the supplied lists across ALL panels; Count them before answering: if you find more than 3, rewrite with simpler wording instead of answering. List every such word in potentiallyNewLanguage - an unknown word that is NOT listed is a critical error. 6. Do not claim an item was used unless it appears in a line. 7. Write in the summary field 1 to 3 short sentences in {targetLanguage} at the learner's level, recapping what happened in this chapter, so the next chapter can continue the story. 8. Never list proper nouns (people's names, place names) in newWords or potentiallyNewLanguage; reuse the same character names as the story state. Every word of a supplied multi-word entry counts as known. There are no unimportant words: every word of the dialogue that is not in the supplied lists and not a proper noun must appear in potentiallyNewLanguage and newWords, with no exception. Every entry in newWords is a content word that appears in a line and is not already known, with a short {definitionLanguage} definition a beginner can understand. 9. In wordGlosses, give a short word-level {definitionLanguage} gloss for EVERY supplied-vocabulary word that appears in the dialogue. A supplied word that appears without a gloss is an error - always include it. The gloss is for the single word, never the notebook's full phrase translation. 10. CONTINUITY: continue exactly from the story state below - same characters with the same traits, same setting, no contradictions with earlier chapters. If no story state is supplied (first chapter), create it from this chapter. In storyState.clothes, describe what each character wears (example: 'Lena: a blue sweater and jeans. Erik: a black jacket.') - set it in the first chapter and NEVER change it in later chapters unless the plot explicitly requires new clothes. Return the UPDATED storyState (characters, setting, plotSoFar including this chapter, and the unchanged clothes). 11. GENRE: write this chapter in the {genre} genre (adventure = an exciting quest, horror = suspenseful and a little scary, comedy = light and funny, romance = tender and warm). Keep the beginner level and every other constraint.
+STRICT CONSTRAINTS: 1. Write at beginner level with short, simple sentences in the dialogue. 2. COMIC FORMAT: 4 to 6 panels. Each panel has a scene and lines. The scene is ONE short narration sentence in {targetLanguage} at beginner level, using ONLY the supplied vocabulary, describing what happens in that panel - the app displays it as a caption between the panels, so write real narration, not a label. Each line is a speaker (a character name from the story state) and their spoken text. Every panel must move the story forward - never pad with repetition. Every line must be a logical, in-character reply to what was just said, in CORRECT {targetLanguage} grammar (for example in Swedish 'Han heter...' answers 'Vad heter du?' from the other person - never 'Jag heter han'). Check every line for logic and grammar before answering. Alternate speakers naturally: each line is the logical reply of the right character, and no single character may speak more than half of all lines in the strip. Keep every line short - at most 8 words - so the lettering stays readable in the drawn panels. 3. Write the title of THIS chapter in {targetLanguage}, maximum 4 words, favouring words from the supplied vocabulary. 4. Use ONLY the vocabulary and grammar supplied below, plus the basic function words needed to form sentences. 5. You may use AT MOST 3 words that are not in the supplied lists across ALL panels; Count them before answering: if you find more than 3, rewrite with simpler wording instead of answering. List every such word in potentiallyNewLanguage - an unknown word that is NOT listed is a critical error. 6. Do not claim an item was used unless it appears in a line. 7. Write in the summary field 1 to 3 short sentences in {targetLanguage} at the learner's level, recapping what happened in this chapter, so the next chapter can continue the story. 8. Never list proper nouns (people's names, place names) in newWords or potentiallyNewLanguage; reuse the same character names as the story state. Every word of a supplied multi-word entry counts as known. There are no unimportant words: every word of the dialogue that is not in the supplied lists and not a proper noun must appear in potentiallyNewLanguage and newWords, with no exception. Every entry in newWords is a content word that appears in a line and is not already known, with a short {definitionLanguage} definition a beginner can understand. 9. In wordGlosses, give a short word-level {definitionLanguage} gloss for EVERY supplied-vocabulary word that appears in the dialogue. A supplied word that appears without a gloss is an error - always include it. The gloss is for the single word, never the notebook's full phrase translation. 10. CONTINUITY: continue exactly from the story state below - same characters with the same traits, same setting, no contradictions with earlier chapters. If no story state is supplied (first chapter), create it from this chapter. In storyState.clothes, describe what each character wears (example: 'Lena: a blue sweater and jeans. Erik: a black jacket.') - set it in the first chapter and NEVER change it in later chapters unless the plot explicitly requires new clothes. Return the UPDATED storyState (characters, setting, plotSoFar including this chapter, and the unchanged clothes). 11. GENRE: write this chapter in the {genre} genre (adventure = an exciting quest, horror = suspenseful and a little scary, comedy = light and funny, romance = tender and warm). Keep the beginner level and every other constraint.
 
 
 """,
         [PromptKeys.ComicUser] = """
 {continuation}{targetLanguage}.
-{constraints}{previousSummarySection}{storyStateSection}{acquiredSection}Approved notebook knowledge:
+{constraints}{previousSummarySection}{storyStateSection}{beatSection}{acquiredSection}Approved notebook knowledge:
 {knowledgeJson}
 """,
         [PromptKeys.StoryRewriteFeedback] = """
