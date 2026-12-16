@@ -19,6 +19,8 @@ public static class PromptKeys
     public const string ComicUser = "comic.user";
     public const string ComicSchema = "comic.schema";
 
+    public const string ConsistencyCheck = "check.consistency";
+
     public const string ExtractUser = "extract.user";
     public const string ExtractSchema = "extract.schema";
 

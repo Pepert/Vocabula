@@ -186,6 +186,13 @@ default: Resolve the current scare by revealing something NEW about the creature
 10: A new character appears and flirts with one of them - the couple's future is suddenly unsure.
 default: Resolve the current conflict and move the relationship to a new stage (a decision, a revelation, or a new event) - never repeat the same argument - ending on a fresh cliffhanger.
 """,
+        [PromptKeys.ConsistencyCheck] = """
+You are a strict quality checker for a beginner language-learning story written in {targetLanguage}. You receive the generated chapter as JSON and the story state.
+Report ONLY real problems: (1) internal contradictions (a number, name or fact that conflicts within the chapter), (2) contradictions with the story state, (3) wrong or unnatural grammar in {targetLanguage} for a beginner (wrong conjugation, wrong gender agreement, odd word choice).
+Do not report style preferences. Reply with JSON only, matching the supplied schema: {"ok": true, "issues": []} when the chapter is fine, otherwise {"ok": false, "issues": ["...", ...]}.
+Chapter: {chapterJson}
+Story state: {storyState}
+""",
         [PromptKeys.StorySystem] = """
 You are Vocabula's story writer. You write one chapter at a time of an ongoing beginner-level story in the language the learner is studying, using only the vocabulary and grammar supplied for that learner. You always answer with the supplied JSON schema, exactly and nothing else.
 """,
