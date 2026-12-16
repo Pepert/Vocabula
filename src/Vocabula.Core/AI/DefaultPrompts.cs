@@ -145,7 +145,7 @@ public static class DefaultPrompts
 8: The plan is ready - but someone spoils it at the last moment.
 9: The plan works, but not at all as expected.
 10: Happy ending with a joke, and a hint of a new problem.
-default: One funny development that moves the story forward, ending on a cliffhanger.
+default: Resolve the running gag and escalate to a NEW funny situation (a new character, a new place, or a bigger mess) - never repeat the same scene - ending on a fresh cliffhanger.
 """,
         [PromptKeys.Beats("adventure")] = """
 1: The hero discovers something mysterious (a map, a message, a strange object).
@@ -158,7 +158,7 @@ default: One funny development that moves the story forward, ending on a cliffha
 8: Someone makes a brave choice or sacrifice.
 9: The final confrontation with the antagonist begins.
 10: Victory - and a new mystery hints at the next adventure.
-default: One new obstacle or discovery that moves the quest forward, ending on a cliffhanger.
+default: Resolve the current obstacle and reveal the next step of the quest (a new clue, a new place, or the antagonist's next move) - never repeat the same obstacle - ending on a fresh cliffhanger.
 """,
         [PromptKeys.Beats("horror")] = """
 1: Something small but scary happens (a strange sound, a shadow, a missing object).
@@ -171,7 +171,7 @@ default: One new obstacle or discovery that moves the quest forward, ending on a
 8: They find out what the ghost or creature wants.
 9: The final scare - escape seems impossible.
 10: The antagonist is revealed and outsmarted; relief - but one last strange sound...
-default: One scary development that raises the tension, ending on a cliffhanger.
+default: Resolve the current scare by revealing something NEW about the creature or the place - never repeat the same scare - ending on a fresh, stronger cliffhanger.
 """,
         [PromptKeys.Beats("romance")] = """
 1: Two characters meet - a first spark or a funny first impression.
@@ -184,7 +184,7 @@ default: One scary development that raises the tension, ending on a cliffhanger.
 8: The misunderstanding deepens; one of them thinks it is over.
 9: A sincere apology or confession - the grand gesture.
 10: A new character appears and flirts with one of them - the couple's future is suddenly unsure.
-default: One emotional development that moves the relationship forward, ending on a cliffhanger.
+default: Resolve the current conflict and move the relationship to a new stage (a decision, a revelation, or a new event) - never repeat the same argument - ending on a fresh cliffhanger.
 """,
         [PromptKeys.StorySystem] = """
 You are Vocabula's story writer. You write one chapter at a time of an ongoing beginner-level story in the language the learner is studying, using only the vocabulary and grammar supplied for that learner. You always answer with the supplied JSON schema, exactly and nothing else.

@@ -259,6 +259,7 @@ public sealed class AuthenticatedWebApplicationFactory : WebApplicationFactory<P
             string? previousStoryState = null,
             string? genre = null,
             int? chapterNumber = null,
+            string? previousChapterContent = null,
             CancellationToken cancellationToken = default)
         {
             recordState(previousStoryState);
@@ -280,6 +281,7 @@ public sealed class AuthenticatedWebApplicationFactory : WebApplicationFactory<P
             string? previousStoryState = null,
             string? genre = null,
             int? chapterNumber = null,
+            string? previousChapterContent = null,
             CancellationToken cancellationToken = default)
         {
             recordState(previousStoryState);

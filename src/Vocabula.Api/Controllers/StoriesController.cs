@@ -170,6 +170,14 @@ public sealed class StoriesController : ControllerBase
                 .Select(sc => sc.ChapterNumber)
                 .ToListAsync(cancellationToken);
             int nextChapterNumber = (maxChapterSoFar.Count == 0 ? 0 : maxChapterSoFar.Max()) + 1;
+            // Previous chapter's text feeds the loop detector; the story
+            // state is trimmed so plotSoFar cannot grow without bound.
+            var previousChapterContent = await _dbContext.StoryChapters
+                .Where(sc => sc.StoryId == storyIdForChapterCount)
+                .OrderByDescending(sc => sc.ChapterNumber)
+                .Select(sc => sc.Content)
+                .FirstOrDefaultAsync(cancellationToken);
+            var trimmedStoryState = StoryStateTrimmer.TrimPlotSoFar(storyEntity?.StoryState);
             // The account's language wins over whatever the client sends:
             // chapters are always written in the language the user is
             // learning, with definitions in their UI language. Format and
@@ -198,9 +206,10 @@ public sealed class StoriesController : ControllerBase
                     allAcquiredVocabulary,
                     acquiredGrammar,
                     definitionLanguage,
-                    storyEntity?.StoryState,
+                    trimmedStoryState,
                     genre,
                     nextChapterNumber,
+                    previousChapterContent,
                     cancellationToken);
                 title = comic.Title;
                 // The chapter content is the dialogue transcript, so the
@@ -222,9 +231,10 @@ public sealed class StoriesController : ControllerBase
                     allAcquiredVocabulary,
                     acquiredGrammar,
                     definitionLanguage,
-                    storyEntity?.StoryState,
+                    trimmedStoryState,
                     genre,
                     nextChapterNumber,
+                    previousChapterContent,
                     cancellationToken);
                 title = story.Title;
                 content = story.Story;
