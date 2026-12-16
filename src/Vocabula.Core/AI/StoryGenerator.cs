@@ -54,6 +54,7 @@ public sealed class StoryGenerator : IStoryGenerator
         string? previousStoryState = null,
         string? genre = null,
         int? chapterNumber = null,
+        string? previousChapterContent = null,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(knowledge);
@@ -111,8 +112,10 @@ public sealed class StoryGenerator : IStoryGenerator
             // LLMs cannot reliably count their own words, so the cap is
             // verified programmatically instead of trusted.
             var newWords = StoryWordChecker.FindNewWords(story.Story, allowedTerms, targetLanguageCode);
+            var loopDetected = StoryLoopDetector.IsLoop(previousChapterContent, story.Story);
 
-            if (newWords.Count <= StoryWordChecker.MaxNewWordsPerChapter || rewrites >= MaxRewrites)
+            if ((newWords.Count <= StoryWordChecker.MaxNewWordsPerChapter || rewrites >= MaxRewrites)
+                && (!loopDetected || rewrites >= MaxRewrites))
             {
                 // The displayed words are the model's newWords claims,
                 // intersected with the code's computed new-words set: a
@@ -135,7 +138,7 @@ public sealed class StoryGenerator : IStoryGenerator
 
             rewrites++;
             messages.Add(new { role = "assistant", content = JsonSerializer.Serialize(story, JsonOptions) });
-            messages.Add(new { role = "user", content = await BuildRewriteFeedbackAsync(newWords, null, cancellationToken) });
+            messages.Add(new { role = "user", content = await BuildRewriteFeedbackAsync(newWords, null, cancellationToken, loopDetected) });
         }
     }
 
@@ -149,6 +152,7 @@ public sealed class StoryGenerator : IStoryGenerator
         string? previousStoryState = null,
         string? genre = null,
         int? chapterNumber = null,
+        string? previousChapterContent = null,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(knowledge);
@@ -199,8 +203,10 @@ public sealed class StoryGenerator : IStoryGenerator
             var transcript = string.Join("\n", comic.Panels.SelectMany(panel => panel.Lines.Select(line => line.Text)));
             var newWords = StoryWordChecker.FindNewWords(transcript, allowedTerms, targetLanguageCode);
             var speakerFeedback = SpeakerBalanceFeedback(comic);
+            var loopDetected = StoryLoopDetector.IsLoop(previousChapterContent, transcript);
 
-            if ((newWords.Count <= StoryWordChecker.MaxNewWordsPerChapter && speakerFeedback == null) || rewrites >= MaxRewrites)
+            if (((newWords.Count <= StoryWordChecker.MaxNewWordsPerChapter && speakerFeedback == null) || rewrites >= MaxRewrites)
+                && (!loopDetected || rewrites >= MaxRewrites))
             {
                 var computed = new HashSet<string>(newWords, StringComparer.Ordinal);
                 var verified = comic.NewWords
@@ -217,7 +223,7 @@ public sealed class StoryGenerator : IStoryGenerator
 
             rewrites++;
             messages.Add(new { role = "assistant", content = JsonSerializer.Serialize(comic, JsonOptions) });
-            messages.Add(new { role = "user", content = await BuildRewriteFeedbackAsync(newWords, speakerFeedback, cancellationToken) });
+            messages.Add(new { role = "user", content = await BuildRewriteFeedbackAsync(newWords, speakerFeedback, cancellationToken, loopDetected) });
         }
     }
 
@@ -388,7 +394,7 @@ public sealed class StoryGenerator : IStoryGenerator
             : "";
 
     private async Task<string> BuildRewriteFeedbackAsync(
-        IReadOnlyList<string> newWords, string? speakerFeedback, CancellationToken cancellationToken)
+        IReadOnlyList<string> newWords, string? speakerFeedback, CancellationToken cancellationToken, bool loopDetected = false)
     {
         var template = await _prompts.GetAsync(PromptKeys.StoryRewriteFeedback, cancellationToken);
         var feedback = PromptFill.Fill(template, new Dictionary<string, string>
@@ -396,7 +402,13 @@ public sealed class StoryGenerator : IStoryGenerator
             ["maxNewWords"] = StoryWordChecker.MaxNewWordsPerChapter.ToString(),
             ["newWords"] = string.Join(", ", newWords)
         });
-        return (speakerFeedback == null ? feedback : feedback + " " + speakerFeedback) + " Keep the story beat of this chapter (see the beat section in the request above).";
+        var message = (speakerFeedback == null ? feedback : feedback + " " + speakerFeedback)
+            + " Keep the story beat of this chapter (see the beat section in the request above).";
+        if (loopDetected)
+        {
+            message += " This chapter repeats the previous chapter (same scenes or conflict). RESOLVE the previous chapter's cliffhanger early in this chapter and move the story to something new - do not restate the previous conflict or ending.";
+        }
+        return message;
     }
 
     private static IEnumerable<string> CollectAllowedTerms(

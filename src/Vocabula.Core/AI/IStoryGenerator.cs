@@ -14,6 +14,7 @@ public interface IStoryGenerator
         string? previousStoryState = null,
         string? genre = null,
         int? chapterNumber = null,
+        string? previousChapterContent = null,
         CancellationToken cancellationToken = default);
 
     /// <summary>Generates a comic-strip chapter (panel script) with the same
@@ -28,5 +29,6 @@ public interface IStoryGenerator
         string? previousStoryState = null,
         string? genre = null,
         int? chapterNumber = null,
+        string? previousChapterContent = null,
         CancellationToken cancellationToken = default);
 }

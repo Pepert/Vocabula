@@ -198,7 +198,7 @@ public sealed class StoryGeneratorTests
             .EnumerateArray()
             .Select(required => required.GetString()));
         var state = schema.GetProperty("properties").GetProperty("storyState");
-        foreach (var field in new[] { "characters", "setting", "plotSoFar", "clothes" })
+        foreach (var field in new[] { "characters", "setting", "plotSoFar", "clothes", "appearance" })
         {
             Assert.Contains(field, state.GetProperty("required")
                 .EnumerateArray()
@@ -910,7 +910,7 @@ public sealed class StoryGeneratorTests
 
         var content = MessageContent(client);
         Assert.Contains("STORY BEAT for chapter 12:", content);
-        Assert.Contains("raises the tension", content);
+        Assert.Contains("never repeat the same scare", content);
     }
 
     [Fact]
@@ -938,6 +938,50 @@ public sealed class StoryGeneratorTests
         Assert.Contains("STORY BEAT for chapter 7:", content);
         Assert.Contains("separated or trapped", content);
         Assert.Contains("at most 8 words", content);
+    }
+
+
+    [Fact]
+    public async Task GenerateAsync_ChapterRepeatingPreviousContent_TriggersLoopRewrite()
+    {
+        var client = new RecordingMistralClient();
+        var repeated = ValidStory();
+        client.Enqueue(repeated);
+        client.Enqueue(repeated);
+        client.Enqueue(repeated); // initial attempt + MaxRewrites
+        var generator = new StoryGenerator(client, "mistral-medium-latest");
+
+        // The previous chapter has exactly the content the model returns:
+        // the loop detector must fire and ask for a rewrite.
+        await generator.GenerateAsync(
+            Knowledge, "sv",
+            previousStorySummary: "Recap.",
+            previousChapterContent: repeated.Story,
+            cancellationToken: default);
+
+        Assert.Equal(3, client.Requests.Count); // initial + 2 rewrites, then accepted
+        var lastUser = JsonSerializer.SerializeToDocument(client.Requests[1])
+            .RootElement.GetProperty("messages").EnumerateArray()
+            .Last(m => m.GetProperty("role").GetString() == "user")
+            .GetProperty("content").GetString()!;
+        Assert.Contains("repeats the previous chapter", lastUser);
+        Assert.Contains("RESOLVE", lastUser);
+    }
+
+    [Fact]
+    public async Task GenerateAsync_NewContent_NoLoopRewrite()
+    {
+        var client = new RecordingMistralClient();
+        client.Enqueue(ValidStory());
+        var generator = new StoryGenerator(client, "mistral-medium-latest");
+
+        await generator.GenerateAsync(
+            Knowledge, "sv",
+            previousStorySummary: "Something completely different happened.",
+            previousChapterContent: "Annan text helt och hållet med andra ord här.",
+            cancellationToken: default);
+
+        Assert.Single(client.Requests);
     }
 
     private static void ConfirmThenRewrite(object request, string firstOffending)
