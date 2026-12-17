@@ -130,6 +130,22 @@ public sealed class StoryGenerator : IStoryGenerator
                 continue;
             }
 
+            // An empty story is a malformed answer too: FindNewWords would
+            // throw ArgumentException and surface as a 500. Retry, and fail
+            // as a retryable 503 if the rewrites are exhausted.
+            if (string.IsNullOrWhiteSpace(story.Story))
+            {
+                if (rewrites < MaxRewrites)
+                {
+                    rewrites++;
+                    messages.Add(new { role = "assistant", content = JsonSerializer.Serialize(story, JsonOptions) });
+                    messages.Add(new { role = "user", content = malformedFeedback });
+                    continue;
+                }
+
+                throw new JsonException("Model returned an empty story.");
+            }
+
             // LLMs cannot reliably count their own words, so the cap is
             // verified programmatically instead of trusted.
             var newWords = StoryWordChecker.FindNewWords(story.Story, allowedTerms, targetLanguageCode);
@@ -241,6 +257,19 @@ public sealed class StoryGenerator : IStoryGenerator
             // The cap is verified on the dialogue transcript, exactly like
             // the story text: LLMs cannot reliably count their own words.
             var transcript = string.Join("\n", comic.Panels.SelectMany(panel => panel.Lines.Select(line => line.Text)));
+            if (string.IsNullOrWhiteSpace(transcript))
+            {
+                if (rewrites < MaxRewrites)
+                {
+                    rewrites++;
+                    messages.Add(new { role = "assistant", content = JsonSerializer.Serialize(comic, JsonOptions) });
+                    messages.Add(new { role = "user", content = malformedFeedback });
+                    continue;
+                }
+
+                throw new JsonException("Model returned an empty comic transcript.");
+            }
+
             var newWords = StoryWordChecker.FindNewWords(transcript, allowedTerms, targetLanguageCode);
             var speakerFeedback = SpeakerBalanceFeedback(comic);
             var loopDetected = StoryLoopDetector.IsLoop(previousChapterContent, transcript);

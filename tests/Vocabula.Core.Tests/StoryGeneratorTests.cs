@@ -407,6 +407,51 @@ public sealed class StoryGeneratorTests
         Assert.Single(comic.Panels);
     }
 
+    [Fact]
+    public async Task GenerateAsync_EmptyStory_RetriesThenFailsAsRetryable()
+    {
+        var client = new RecordingMistralClient();
+        client.Enqueue(ValidStory() with { Story = "   " });
+        client.Enqueue(ValidStory() with { Story = "" });
+        client.Enqueue(ValidStory() with { Story = "  " });
+        var generator = new StoryGenerator(client, "mistral-medium-latest");
+
+        // MaxRewrites = 2: three empty answers exhaust the retries and the
+        // generator throws JsonException, which the controller maps to a
+        // retryable 503 - never the ArgumentException 500 seen in prod.
+        await Assert.ThrowsAsync<System.Text.Json.JsonException>(
+            () => generator.GenerateAsync(Knowledge, "sv", cancellationToken: default));
+        Assert.Equal(3, client.Requests.Count);
+    }
+
+    [Fact]
+    public async Task GenerateAsync_EmptyStoryThenValid_RetriesAndSucceeds()
+    {
+        var client = new RecordingMistralClient();
+        client.Enqueue(ValidStory() with { Story = "" });
+        client.Enqueue(ValidStory());
+        var generator = new StoryGenerator(client, "mistral-medium-latest");
+
+        var story = await generator.GenerateAsync(Knowledge, "sv", cancellationToken: default);
+
+        Assert.Equal(2, client.Requests.Count);
+        Assert.False(string.IsNullOrWhiteSpace(story.Story));
+    }
+
+    [Fact]
+    public async Task GenerateComicAsync_EmptyTranscript_FailsAsRetryableNot500()
+    {
+        var client = new RecordingMistralClient();
+        client.Enqueue(ComicSample() with { Panels = [] });
+        client.Enqueue(ComicSample() with { Panels = [] });
+        client.Enqueue(ComicSample() with { Panels = [] });
+        var generator = new StoryGenerator(client, "mistral-medium-latest");
+
+        await Assert.ThrowsAsync<System.Text.Json.JsonException>(
+            () => generator.GenerateComicAsync(Knowledge, "sv", cancellationToken: default));
+        Assert.Equal(3, client.Requests.Count);
+    }
+
     private static ComicStrip ComicSample() => new(
         "Hej",
         [new ComicPanel("🏠", [new ComicLine("Anna", "Hej!")])],
