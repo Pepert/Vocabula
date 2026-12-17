@@ -145,7 +145,7 @@ public static class DefaultPrompts
 8: The plan is ready - but someone spoils it at the last moment.
 9: The plan works, but not at all as expected.
 10: Happy ending with a joke, and a hint of a new problem.
-default: Resolve the running gag and escalate to a NEW funny situation (a new character, a new place, or a bigger mess) - never repeat the same scene - ending on a fresh cliffhanger.
+default: Resolve the running gag and escalate to a NEW funny situation (a new character, a new place, or a bigger mess) - never repeat the same scene and never introduce random objects - ending on a fresh cliffhanger.
 """,
         [PromptKeys.Beats("adventure")] = """
 1: The hero discovers something mysterious (a map, a message, a strange object).
@@ -158,7 +158,7 @@ default: Resolve the running gag and escalate to a NEW funny situation (a new ch
 8: Someone makes a brave choice or sacrifice.
 9: The final confrontation with the antagonist begins.
 10: Victory - and a new mystery hints at the next adventure.
-default: Resolve the current obstacle and reveal the next step of the quest (a new clue, a new place, or the antagonist's next move) - never repeat the same obstacle - ending on a fresh cliffhanger.
+default: Resolve the current obstacle and reveal the next step of the quest (a new clue, a new place, or the antagonist's next move) - never repeat the same obstacle and never introduce random objects - ending on a fresh cliffhanger.
 """,
         [PromptKeys.Beats("horror")] = """
 1: Something small but scary happens (a strange sound, a shadow, a missing object).
@@ -171,7 +171,7 @@ default: Resolve the current obstacle and reveal the next step of the quest (a n
 8: They find out what the ghost or creature wants.
 9: The final scare - escape seems impossible.
 10: The antagonist is revealed and outsmarted; relief - but one last strange sound...
-default: Resolve the current scare by revealing something NEW about the creature or the place - never repeat the same scare - ending on a fresh, stronger cliffhanger.
+default: Resolve the current scare by revealing something NEW about the creature or the place - never repeat the same scare and never introduce random objects - ending on a fresh, stronger cliffhanger.
 """,
         [PromptKeys.Beats("romance")] = """
 1: Two characters meet - a first spark or a funny first impression.
@@ -184,11 +184,11 @@ default: Resolve the current scare by revealing something NEW about the creature
 8: The misunderstanding deepens; one of them thinks it is over.
 9: A sincere apology or confession - the grand gesture.
 10: A new character appears and flirts with one of them - the couple's future is suddenly unsure.
-default: Resolve the current conflict and move the relationship to a new stage (a decision, a revelation, or a new event) - never repeat the same argument - ending on a fresh cliffhanger.
+default: A NEW romantic development between the main characters (a look, a touch, a confession, a jealousy moment) - never repeat the same argument and never introduce random objects - ending on a fresh cliffhanger.
 """,
         [PromptKeys.ConsistencyCheck] = """
 You are a strict quality checker for a beginner language-learning story written in {targetLanguage}. You receive the generated chapter as JSON and the story state.
-Report ONLY real problems: (1) internal contradictions (a number, name or fact that conflicts within the chapter), (2) contradictions with the story state, (3) wrong or unnatural grammar in {targetLanguage} for a beginner (wrong conjugation, wrong gender agreement, odd word choice).
+Report ONLY real problems: (1) internal contradictions (a number, name or fact that conflicts within the chapter), (2) contradictions with the story state, (3) wrong or unnatural grammar in {targetLanguage} for a beginner (wrong conjugation, wrong gender agreement, odd word choice), (4) implausible or absurd events (an object containing another object, an action with no setup in the story state, a random object appearing for no reason).
 Do not report style preferences. Reply with JSON only, matching the supplied schema: {"ok": true, "issues": []} when the chapter is fine, otherwise {"ok": false, "issues": ["...", ...]}.
 Chapter: {chapterJson}
 Story state: {storyState}
