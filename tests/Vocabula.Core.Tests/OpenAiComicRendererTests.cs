@@ -69,6 +69,7 @@ public sealed class OpenAiComicRendererTests
         Assert.Contains("Each quoted line is spoken ONLY by its named speaker", prompt);
         Assert.Contains("Every person named in a panel's scene must appear in that panel, drawn exactly once.", prompt);
         Assert.Contains("never change hairstyle, hair length or color, facial features, or outfit", prompt);
+        Assert.Contains("place the speakers left to right in the SAME order as their quoted lines", prompt);
         Assert.Contains("Do not add scenes, panels, or dialogue.", prompt);
     }
 

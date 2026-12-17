@@ -26,6 +26,7 @@ public sealed class StoryGenerator : IStoryGenerator
 
     private readonly IMistralClient _mistralClient;
     private readonly string _storyModel;
+    private readonly string? _consistencyModel;
     private readonly IPromptStore _prompts;
 
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
@@ -34,10 +35,11 @@ public sealed class StoryGenerator : IStoryGenerator
         WriteIndented = true
     };
 
-    public StoryGenerator(IMistralClient mistralClient, string storyModel, IPromptStore? prompts = null)
+    public StoryGenerator(IMistralClient mistralClient, string storyModel, IPromptStore? prompts = null, string? consistencyModel = null)
     {
         ArgumentNullException.ThrowIfNull(mistralClient);
         ArgumentException.ThrowIfNullOrWhiteSpace(storyModel);
+        _consistencyModel = consistencyModel;
 
         _mistralClient = mistralClient;
         _storyModel = storyModel;
@@ -117,6 +119,21 @@ public sealed class StoryGenerator : IStoryGenerator
             if ((newWords.Count <= StoryWordChecker.MaxNewWordsPerChapter || rewrites >= MaxRewrites)
                 && (!loopDetected || rewrites >= MaxRewrites))
             {
+                // Optional small-model quality gate (contradictions, unnatural
+                // grammar): only while rewrites remain, so the flow stays bounded.
+                if (_consistencyModel != null && rewrites < MaxRewrites)
+                {
+                    var report = await CheckConsistencyAsync(story, knowledge.TargetLanguage, previousStoryState, cancellationToken);
+                    if (!report.Ok)
+                    {
+                        rewrites++;
+                        messages.Add(new { role = "assistant", content = JsonSerializer.Serialize(story, JsonOptions) });
+                        messages.Add(new { role = "user", content = await BuildRewriteFeedbackAsync(newWords, null, cancellationToken)
+                            + " Fix these quality issues: " + string.Join("; ", report.Issues) });
+                        continue;
+                    }
+                }
+
                 // The displayed words are the model's newWords claims,
                 // intersected with the code's computed new-words set: a
                 // claim only survives if the word is really in the story
@@ -208,6 +225,19 @@ public sealed class StoryGenerator : IStoryGenerator
             if (((newWords.Count <= StoryWordChecker.MaxNewWordsPerChapter && speakerFeedback == null) || rewrites >= MaxRewrites)
                 && (!loopDetected || rewrites >= MaxRewrites))
             {
+                if (_consistencyModel != null && rewrites < MaxRewrites)
+                {
+                    var report = await CheckConsistencyAsync(comic, knowledge.TargetLanguage, previousStoryState, cancellationToken);
+                    if (!report.Ok)
+                    {
+                        rewrites++;
+                        messages.Add(new { role = "assistant", content = JsonSerializer.Serialize(comic, JsonOptions) });
+                        messages.Add(new { role = "user", content = await BuildRewriteFeedbackAsync(newWords, speakerFeedback, cancellationToken)
+                            + " Fix these quality issues: " + string.Join("; ", report.Issues) });
+                        continue;
+                    }
+                }
+
                 var computed = new HashSet<string>(newWords, StringComparer.Ordinal);
                 var verified = comic.NewWords
                     .Where(entry => computed.Contains(entry.Word.ToLowerInvariant()))
@@ -449,6 +479,40 @@ public sealed class StoryGenerator : IStoryGenerator
                 yield return example;
             }
         }
+    }
+
+    private const string ConsistencySchema = """
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["ok", "issues"],
+  "properties": {
+    "ok": { "type": "boolean" },
+    "issues": { "type": "array", "items": { "type": "string" } }
+  }
+}
+""";
+
+    private async Task<ConsistencyReport> CheckConsistencyAsync(
+        object chapter, string targetLanguage, string? previousStoryState, CancellationToken cancellationToken)
+    {
+        var template = await _prompts.GetAsync(PromptKeys.ConsistencyCheck, cancellationToken);
+        var prompt = PromptFill.Fill(template, new Dictionary<string, string>
+        {
+            ["targetLanguage"] = targetLanguage,
+            ["chapterJson"] = JsonSerializer.Serialize(chapter, JsonOptions),
+            ["storyState"] = string.IsNullOrWhiteSpace(previousStoryState) ? "{}" : previousStoryState
+        });
+
+        var request = new
+        {
+            model = _consistencyModel,
+            messages = new[] { new { role = "user", content = prompt } },
+            temperature = 0.0,
+            max_tokens = 512,
+            response_format = StructuredOutput("consistency_report", ConsistencySchema)
+        };
+        return await _mistralClient.SendAsync<ConsistencyReport>(request, JsonOptions, "v1/chat/completions", cancellationToken);
     }
 
     private static object StructuredOutput(string name, string schema)

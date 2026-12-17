@@ -69,7 +69,8 @@ builder.Services.AddSingleton<IStoryGenerator>(_ =>
     new StoryGenerator(
         _.GetRequiredService<IMistralClient>(),
         "mistral-medium-latest",
-        _.GetRequiredService<IPromptStore>()));
+        _.GetRequiredService<IPromptStore>(),
+        consistencyModel: "mistral-small-latest"));
 
 // Comic strips are drawn by OpenAI directly (POST /v1/images/generations,
 // gpt-image-2.6-flare at low quality): one chapter is rendered as ONE tall

@@ -984,6 +984,46 @@ public sealed class StoryGeneratorTests
         Assert.Single(client.Requests);
     }
 
+
+    [Fact]
+    public async Task GenerateAsync_ConsistencyCheckPasses_AcceptsAfterCheck()
+    {
+        var client = new RecordingMistralClient();
+        client.Enqueue(ValidStory());
+        client.Enqueue(new ConsistencyReport(true, []));
+        var generator = new StoryGenerator(client, "mistral-medium-latest", consistencyModel: "mistral-small-latest");
+
+        var story = await generator.GenerateAsync(Knowledge, "sv", cancellationToken: default);
+
+        Assert.Equal(2, client.Requests.Count); // generation + check
+        Assert.Equal("A morning in Stockholm", story.Title);
+        // The check runs on the small model with a JSON schema.
+        var checkRequest = JsonSerializer.SerializeToDocument(client.Requests[1]);
+        Assert.Equal("mistral-small-latest", checkRequest.RootElement.GetProperty("model").GetString());
+        Assert.Contains("quality checker", checkRequest.RootElement.GetProperty("messages")[0].GetProperty("content").GetString());
+    }
+
+    [Fact]
+    public async Task GenerateAsync_ConsistencyCheckFlagsIssue_RewritesWithIssues()
+    {
+        var client = new RecordingMistralClient();
+        client.Enqueue(ValidStory());
+        client.Enqueue(new ConsistencyReport(false, ["age conflict: 13 then 14 years old"]));
+        client.Enqueue(ValidStory("Fixed chapter"));
+        client.Enqueue(new ConsistencyReport(true, []));
+        var generator = new StoryGenerator(client, "mistral-medium-latest", consistencyModel: "mistral-small-latest");
+
+        var story = await generator.GenerateAsync(Knowledge, "sv", cancellationToken: default);
+
+        Assert.Equal(4, client.Requests.Count); // gen + check + gen + check
+        Assert.Equal("Fixed chapter", story.Title);
+        var rewrite = JsonSerializer.SerializeToDocument(client.Requests[2])
+            .RootElement.GetProperty("messages").EnumerateArray()
+            .Last(m => m.GetProperty("role").GetString() == "user")
+            .GetProperty("content").GetString()!;
+        Assert.Contains("age conflict: 13 then 14 years old", rewrite);
+    }
+
     private static void ConfirmThenRewrite(object request, string firstOffending)
     {
         // The attempt that broke the cap is replayed as the assistant message.
