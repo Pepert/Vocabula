@@ -35,7 +35,13 @@ public static class StoryWordChecker
             "i", "på", "med", "av", "för", "från", "till", "vid", "hos",
             "över", "under", "genom", "utan",
             // question words
-            "vad", "vem", "hur", "varför", "vilken", "vilket", "vilka"
+            "vad", "vem", "hur", "varför", "vilken", "vilket", "vilka",
+            // negation/quantifiers/determiners
+            "sig", "ingen", "inget", "inga", "någon", "något", "några", "alla",
+            "många", "få", "annan", "annat", "andra", "själv", "mycket", "lite", "än",
+            // common verb participles/pasts
+            "gjort", "sett", "sagt", "kommit", "gått", "tagit", "gett", "ätit",
+            "sovit", "varit", "kunnat", "velat", "mått", "bor" 
         },
         ["en"] = new(StringComparer.Ordinal)
         {
@@ -53,7 +59,18 @@ public static class StoryWordChecker
             "in", "on", "at", "to", "from", "by", "of", "for", "with", "without", "about",
             "into", "over", "under", "up", "down", "out", "off",
             // question words
-            "what", "who", "where", "why", "how", "which", "whose"
+            "what", "who", "where", "why", "how", "which", "whose",
+            // common irregular pasts and participles
+            "went", "gone", "ate", "saw", "said", "came", "took", "gave", "got", "made",
+            "ran", "sang", "slept", "drank", "wrote", "read", "knew", "thought",
+            "brought", "bought", "caught", "taught", "felt", "kept", "left", "lost",
+            "met", "paid", "sat", "stood", "understood", "wore",
+            // degree/quantity adverbs and common discourse words
+            "better", "best", "more", "most", "less", "least", "every", "each", "both",
+            "either", "neither", "nobody", "nothing", "someone", "anyone",
+            "something", "anything", "everywhere", "somewhere", "never", "always",
+            "often", "still", "yet", "already", "almost", "together", "maybe",
+            "perhaps", "please", "sorry", "hello", "hi", "bye", "welcome", "okay"
         },
         ["fr"] = new(StringComparer.Ordinal)
         {
@@ -75,7 +92,41 @@ public static class StoryWordChecker
             // prepositions and particles
             "dans", "sur", "avec", "au", "aux", "en", "y", "pour", "par", "sans", "chez", "entre",
             "vers", "depuis", "jusque", "pendant",
-            "bonjour", "merci", "salut"
+            "bonjour", "merci", "salut",
+            // elided clitic fragments (j'ai -> j + ai, l'homme -> l + homme)
+            "j", "l", "d", "qu", "n", "s", "c", "m", "t",
+            // high-frequency adverbs, conjunctions, question words
+            "beaucoup", "déjà", "encore", "toujours", "jamais", "rien", "personne",
+            "avant", "après", "alors", "donc", "puis", "voici", "voilà",
+            "combien", "quel", "quelle", "quels", "quelles",
+            "sous", "devant", "derrière",
+            "moi", "toi", "soi",
+            // common verb paradigms (present + key participles)
+            "viens", "vient", "venons", "venez", "viennent", "venir", "venu", "allé", "été",
+            "sais", "sait", "savons", "savez", "savent", "savoir",
+            "dis", "dit", "disons", "dites", "disent", "dire",
+            "vois", "voit", "voyons", "voyez", "voient", "voir", "vu",
+            "réponds", "répond", "répondons", "répondez", "répondent", "répondre", "répondu",
+            "demande", "demandes", "demandons", "demandez", "demandent", "demander", "demandé",
+            "prends", "prend", "prenons", "prenez", "prennent", "prendre", "pris",
+            "donne", "donnes", "donnons", "donnez", "donnent", "donner", "donné",
+            "mets", "met", "mettons", "mettez", "mettent", "mettre", "mis",
+            "ouvre", "ouvres", "ouvrons", "ouvrez", "ouvrent", "ouvrir", "ouvert",
+            "ferme", "fermes", "fermons", "fermez", "ferment", "fermer", "fermé",
+            "pars", "part", "partons", "partez", "partent", "partir", "parti",
+            "comprends", "comprend", "comprenons", "comprenez", "comprennent", "comprendre", "compris",
+            "entends", "entend", "entendons", "entendez", "entendent", "entendre", "entendu",
+            "achète", "achètes", "achetons", "achetez", "achètent", "acheter", "acheté",
+            "écoute", "écoutes", "écoutons", "écoutez", "écoutent", "écouter", "écouté",
+            "regarde", "regardes", "regardons", "regardez", "regardent", "regarder", "regardé",
+            "cours", "court", "courons", "courez", "courent", "courir", "couru",
+            "bois", "boit", "buvons", "buvez", "boivent", "boire", "bu",
+            "mange", "manges", "mangeons", "mangez", "mangent", "manger", "mangé",
+            "dors", "dort", "dormons", "dormez", "dorment", "dormir", "dormi",
+            "ris", "rit", "rions", "riez", "rient", "rire", "ri",
+            "écris", "écrit", "écrivons", "écrivez", "écrivent", "écrire",
+            "lis", "lit", "lisons", "lisez", "lisent", "lire", "lu",
+            "vis", "vit", "vivons", "vivez", "vivent", "vivre", "vécu"
         },
         ["es"] = new(StringComparer.Ordinal)
         {
@@ -99,7 +150,33 @@ public static class StoryWordChecker
             "que", "qué", "quién", "cuál", "dónde", "cuándo", "cómo", "por", "si",
             // prepositions and particles
             "en", "de", "a", "con", "para", "sin", "sobre", "entre", "hasta", "desde",
-            "hola", "gracias"
+            "hola", "gracias",
+            // contractions and high-frequency adverbs/conjunctions
+            "del", "al", "hay",
+            "mucho", "mucha", "muchos", "muchas",
+            "otro", "otra", "otros", "otras", "cada", "mismo", "misma", "mismos", "mismas",
+            "ahí", "siempre", "nunca", "tampoco", "además", "entonces", "después", "antes",
+            "durante", "según", "contra", "mediante",
+            "cuánto", "cuánta", "cuántos", "cuántas",
+            // object pronouns
+            "nos", "os", "conmigo", "contigo", "consigo",
+            // common verb paradigms (present + preterite of auxiliaries + participles)
+            "digo", "dices", "dice", "decimos", "dicen", "decir", "dicho",
+            "dije", "dijiste", "dijo", "dijimos", "dijeron",
+            "veo", "ves", "ve", "vemos", "ven", "ver", "visto",
+            "vengo", "vienes", "viene", "venimos", "vienen", "venir", "venido",
+            "sé", "sabes", "sabe", "sabemos", "saben", "saber", "sabido",
+            "doy", "das", "da", "damos", "dan", "dar", "dado",
+            "pongo", "pones", "pone", "ponemos", "ponen", "poner", "puesto",
+            "traigo", "traes", "trae", "traemos", "traen", "traer", "traído",
+            "salgo", "sales", "sale", "salimos", "salen", "salir", "salido",
+            "oigo", "oyes", "oye", "oímos", "oyen", "oír", "oído",
+            "voy", "vas", "va", "vamos", "van", "ir", "ido",
+            "estuve", "estuviste", "estuvo", "estuvimos", "estuvieron", "estado",
+            "tuve", "tuviste", "tuvo", "tuvimos", "tuvieron",
+            "hice", "hiciste", "hizo", "hicimos", "hicieron", "hecho",
+            "pude", "pudiste", "pudo", "pudimos", "pudieron", "podido",
+            "quise", "quisiste", "quiso", "quisimos", "quisieron", "querido"
         },
         ["it"] = new(StringComparer.Ordinal)
         {
@@ -127,15 +204,52 @@ public static class StoryWordChecker
             "dal", "dello", "della", "dei", "degli", "delle", "al", "nel", "sul",
             "ciao", "grazie", "prego",
             // question words
-            "cosa", "che", "chi", "come", "dove", "quando", "perché", "quale", "quali", "quanto", "quanta"
+            "cosa", "che", "chi", "come", "dove", "quando", "perché", "quale", "quali", "quanto", "quanta",
+            // elided clitic fragments (l'amico -> l + amico, c'è -> c + è)
+            "l", "d", "c", "dell", "sull", "nell", "dall",
+            // high-frequency adverbs
+            "tanto", "tanta", "tanti", "tante", "altro", "altra", "altri", "altre",
+            "ogni", "ancora", "già", "davvero", "veramente",
+            // common verb paradigms (present + key participles)
+            "dico", "dici", "dice", "diciamo", "dicono", "dire", "detto",
+            "vedo", "vedi", "vede", "vediamo", "vedete", "vedono", "vedere", "visto",
+            "vengo", "vieni", "viene", "veniamo", "venite", "vengono", "venire", "venuto",
+            "so", "sai", "sa", "sappiamo", "sapete", "sanno", "sapere", "saputo",
+            "do", "dai", "dà", "diamo", "date", "danno", "dare", "dato",
+            "metto", "metti", "mette", "mettiamo", "mettete", "mettono", "mettere", "messo",
+            "prendo", "prendi", "prende", "prendiamo", "prendete", "prendono", "prendere", "preso",
+            "fatto", "andato", "uscito",
+            "esco", "esci", "esce", "usciamo", "uscite", "escono", "uscire",
+            "sento", "senti", "sente", "sentiamo", "sentite", "sentono", "sentire", "sentito",
+            "parlo", "parli", "parla", "parliamo", "parlate", "parlano", "parlare", "parlato",
+            "capisco", "capisci", "capisce", "capiamo", "capite", "capiscono", "capire", "capito",
+            "bevo", "bevi", "beve", "beviamo", "bevete", "bevono", "bere", "bevuto",
+            "mangio", "mangi", "mangia", "mangiamo", "mangiate", "mangiano", "mangiare", "mangiato",
+            "dormo", "dormi", "dorme", "dormiamo", "dormite", "dormono", "dormire", "dormito"
         },
     };
+
+    /// <summary>Terms longer than this are sentence patterns, not
+    /// vocabulary: they may be imitated but never whitelist their words
+    /// (otherwise one notebook sentence silently marks dozens of words as
+    /// known).</summary>
+    public const int MaxWordsPerWhitelistedTerm = 4;
+
+    /// <summary>True when the term is too long to be a single vocabulary
+    /// item and should be treated as a sentence pattern.</summary>
+    public static bool IsPatternTerm(string term)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(term);
+        return Tokenize(term).Count() > MaxWordsPerWhitelistedTerm;
+    }
 
     /// <summary>
     /// Distinct words of <paramref name="story"/> that appear neither in the
     /// allowed terms nor in the function-word list of the target language.
-    /// Multi-word allowed terms (e.g. "Jag är trött") allow every word they
-    /// contain.
+    /// Multi-word allowed terms of up to <see cref="MaxWordsPerWhitelistedTerm"/>
+    /// words allow every word they contain; longer entries are patterns and do
+    /// not. Elided forms (j'ai, l'homme, dell'amica) count as known when
+    /// every fragment around the apostrophe is known.
     /// </summary>
     public static IReadOnlyList<string> FindNewWords(string story, IEnumerable<string> allowedTerms, string languageCode)
     {
@@ -156,14 +270,14 @@ public static class StoryWordChecker
 
         var newWords = new List<string>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var word in Tokenize(story))
+        foreach (var token in TokenizeElisionAware(story))
         {
-            if (allowed.Contains(word) || functionWords.Contains(word) || !seen.Add(word))
+            if (IsAllowedToken(token, allowed, functionWords) || !seen.Add(token))
             {
                 continue;
             }
 
-            newWords.Add(word);
+            newWords.Add(token);
         }
 
         return newWords;
@@ -171,13 +285,75 @@ public static class StoryWordChecker
 
     /// <summary>True for the basic function words any beginner sentence
     /// needs in the target language; they are scaffolding, never
-    /// highlighted vocabulary.</summary>
+    /// highlighted vocabulary. Elided forms (j'ai) are function words when
+    /// every fragment is one ("j" + "ai").</summary>
     public static bool IsFunctionWord(string word, string languageCode)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(word);
         ArgumentException.ThrowIfNullOrWhiteSpace(languageCode);
 
-        return FunctionWordsFor(languageCode).Contains(word.ToLowerInvariant());
+        var functionWords = FunctionWordsFor(languageCode);
+        foreach (var fragment in SplitFragments(word.ToLowerInvariant()))
+        {
+            if (!functionWords.Contains(fragment))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static readonly char[] Apostrophes = ['\'', '’'];
+
+    private static IEnumerable<string> SplitFragments(string token) =>
+        token.Split(Apostrophes, StringSplitOptions.RemoveEmptyEntries);
+
+    /// <summary>A token is allowed when every fragment around its
+    /// apostrophes is known: "l'homme" is allowed when both "l" (function
+    /// word) and "homme" (vocabulary) are.</summary>
+    private static bool IsAllowedToken(string token, HashSet<string> allowed, HashSet<string> functionWords)
+    {
+        foreach (var fragment in SplitFragments(token))
+        {
+            if (!allowed.Contains(fragment) && !functionWords.Contains(fragment))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>Like <see cref="Tokenize"/>, but keeps apostrophes inside
+    /// letter runs so elided forms stay single tokens ("j'ai", "l'homme",
+    /// "dell'amica").</summary>
+    private static IEnumerable<string> TokenizeElisionAware(string text)
+    {
+        var current = new StringBuilder();
+        foreach (var character in text.ToLowerInvariant())
+        {
+            if (char.IsLetter(character))
+            {
+                current.Append(character);
+            }
+            else if (character is '\'' or '’'
+                     && current.Length > 0
+                     && char.IsLetter(current[current.Length - 1]))
+            {
+                current.Append(character);
+            }
+            else if (current.Length > 0)
+            {
+                yield return current.ToString();
+                current.Clear();
+            }
+        }
+
+        if (current.Length > 0)
+        {
+            yield return current.ToString();
+        }
     }
 
     private static HashSet<string> FunctionWordsFor(string languageCode)

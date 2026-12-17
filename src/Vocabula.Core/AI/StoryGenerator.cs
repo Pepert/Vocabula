@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text.Json;
 using Vocabula.Core.Domain;
 using Vocabula.Core.Models;
@@ -24,10 +25,16 @@ public sealed class StoryGenerator : IStoryGenerator
     private const int StoryMaxTokens = 4096;
     private const int ComicMaxTokens = 6144;
 
+    // After this many seconds of rewriting, the latest draft is accepted
+    // as-is instead of paying for another full LLM pass: the request budget
+    // bounds latency, this bounds spend inside it.
+    private const double DefaultMaxRewriteElapsedSeconds = 35;
+
     private readonly IMistralClient _mistralClient;
     private readonly string _storyModel;
     private readonly string? _consistencyModel;
     private readonly IPromptStore _prompts;
+    private readonly double _maxRewriteElapsedSeconds;
 
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
     {
@@ -35,7 +42,7 @@ public sealed class StoryGenerator : IStoryGenerator
         WriteIndented = true
     };
 
-    public StoryGenerator(IMistralClient mistralClient, string storyModel, IPromptStore? prompts = null, string? consistencyModel = null)
+    public StoryGenerator(IMistralClient mistralClient, string storyModel, IPromptStore? prompts = null, string? consistencyModel = null, double maxRewriteElapsedSeconds = DefaultMaxRewriteElapsedSeconds)
     {
         ArgumentNullException.ThrowIfNull(mistralClient);
         ArgumentException.ThrowIfNullOrWhiteSpace(storyModel);
@@ -44,6 +51,7 @@ public sealed class StoryGenerator : IStoryGenerator
         _mistralClient = mistralClient;
         _storyModel = storyModel;
         _prompts = prompts ?? DefaultPromptStore.Instance;
+        _maxRewriteElapsedSeconds = maxRewriteElapsedSeconds;
     }
 
     public async Task<GeneratedStory> GenerateAsync(
@@ -85,6 +93,7 @@ public sealed class StoryGenerator : IStoryGenerator
         var malformedFeedback = await _prompts.GetAsync(PromptKeys.StoryMalformedFeedback, cancellationToken);
 
         var rewrites = 0;
+        var stopwatch = Stopwatch.StartNew();
         GeneratedStory story;
         while (true)
         {
@@ -116,8 +125,11 @@ public sealed class StoryGenerator : IStoryGenerator
             var newWords = StoryWordChecker.FindNewWords(story.Story, allowedTerms, targetLanguageCode);
             var loopDetected = StoryLoopDetector.IsLoop(previousChapterContent, story.Story);
 
-            if ((newWords.Count <= StoryWordChecker.MaxNewWordsPerChapter || rewrites >= MaxRewrites)
-                && (!loopDetected || rewrites >= MaxRewrites))
+            // Once the rewrite time budget is spent, accept the latest draft
+            // instead of paying for another full pass.
+            var outOfTime = rewrites > 0 && stopwatch.Elapsed.TotalSeconds >= _maxRewriteElapsedSeconds;
+            if ((newWords.Count <= StoryWordChecker.MaxNewWordsPerChapter || rewrites >= MaxRewrites || outOfTime)
+                && (!loopDetected || rewrites >= MaxRewrites || outOfTime))
             {
                 // Optional small-model quality gate (contradictions, unnatural
                 // grammar): only while rewrites remain, so the flow stays bounded.
@@ -192,6 +204,7 @@ public sealed class StoryGenerator : IStoryGenerator
         var malformedFeedback = await _prompts.GetAsync(PromptKeys.StoryMalformedFeedback, cancellationToken);
 
         var rewrites = 0;
+        var stopwatch = Stopwatch.StartNew();
         ComicStrip comic;
         while (true)
         {
@@ -222,8 +235,9 @@ public sealed class StoryGenerator : IStoryGenerator
             var speakerFeedback = SpeakerBalanceFeedback(comic);
             var loopDetected = StoryLoopDetector.IsLoop(previousChapterContent, transcript);
 
-            if (((newWords.Count <= StoryWordChecker.MaxNewWordsPerChapter && speakerFeedback == null) || rewrites >= MaxRewrites)
-                && (!loopDetected || rewrites >= MaxRewrites))
+            var outOfTime = rewrites > 0 && stopwatch.Elapsed.TotalSeconds >= _maxRewriteElapsedSeconds;
+            if (((newWords.Count <= StoryWordChecker.MaxNewWordsPerChapter && speakerFeedback == null) || rewrites >= MaxRewrites || outOfTime)
+                && (!loopDetected || rewrites >= MaxRewrites || outOfTime))
             {
                 if (_consistencyModel != null && rewrites < MaxRewrites)
                 {
@@ -306,7 +320,8 @@ public sealed class StoryGenerator : IStoryGenerator
         {
             ["targetLanguage"] = knowledge.TargetLanguage,
             ["definitionLanguage"] = definitionLanguage,
-            ["genre"] = StoryGenres.Normalize(genre)
+            ["genre"] = StoryGenres.Normalize(genre),
+            ["maxNewWords"] = StoryWordChecker.MaxNewWordsPerChapter.ToString()
         });
 
         var userTemplate = await _prompts.GetAsync(PromptKeys.ComicUser, cancellationToken);
@@ -348,7 +363,8 @@ public sealed class StoryGenerator : IStoryGenerator
         {
             ["targetLanguage"] = knowledge.TargetLanguage,
             ["definitionLanguage"] = definitionLanguage,
-            ["genre"] = StoryGenres.Normalize(genre)
+            ["genre"] = StoryGenres.Normalize(genre),
+            ["maxNewWords"] = StoryWordChecker.MaxNewWordsPerChapter.ToString()
         });
 
         var userTemplate = await _prompts.GetAsync(PromptKeys.StoryUser, cancellationToken);
@@ -449,7 +465,12 @@ public sealed class StoryGenerator : IStoryGenerator
     {
         foreach (var term in acquiredVocabulary ?? [])
         {
-            yield return term;
+            // Same pattern rule as notebook entries above: long phrases do
+            // not whitelist their words.
+            if (!StoryWordChecker.IsPatternTerm(term))
+            {
+                yield return term;
+            }
         }
 
         foreach (var grammar in acquiredGrammar ?? [])
@@ -467,7 +488,13 @@ public sealed class StoryGenerator : IStoryGenerator
 
         foreach (var entry in knowledge.Vocabulary)
         {
-            yield return entry.Term;
+            // Sentence patterns (long notebook phrases) may be imitated but
+            // never whitelist their words; the base form is always known.
+            if (!StoryWordChecker.IsPatternTerm(entry.Term))
+            {
+                yield return entry.Term;
+            }
+
             yield return entry.BaseForm;
         }
 
