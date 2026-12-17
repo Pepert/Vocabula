@@ -418,7 +418,23 @@ public sealed class StoriesController : ControllerBase
                 storyState,
                 new JsonSerializerOptions(JsonSerializerDefaults.Web));
 
-            await _dbContext.SaveChangesAsync(cancellationToken);
+            try
+            {
+                await _dbContext.SaveChangesAsync(cancellationToken);
+            }
+            catch (DbUpdateException)
+            {
+                // Two concurrent generations can both pass the quota check;
+                // the unique (story_id, chapter_number) index makes the loser
+                // fail here - report it as the quota it really is, and do not
+                // bill another chapter for it.
+                return StatusCode(429, new ProblemDetails
+                {
+                    Title = "Daily story limit reached",
+                    Detail = $"You can write up to {StoryQuota.MaxChaptersPerDay} chapters per day.",
+                    Status = 429
+                });
+            }
 
             // The chapter number lets the client redirect straight to the
             // new chapter instead of re-fetching the whole list.
@@ -491,7 +507,18 @@ public sealed class StoriesController : ControllerBase
             orderby chapter.ChapterNumber
             select new
             {
-                Chapter = chapter,
+                // Projected explicitly: ComicImage (base64, ~0.5 MB per comic
+                // chapter) must never be materialized by a chapter-list call.
+                Chapter = new
+                {
+                    chapter.Id,
+                    chapter.ChapterNumber,
+                    chapter.Title,
+                    chapter.Content,
+                    chapter.Comic,
+                    chapter.ComicImageStatus,
+                    chapter.CreatedAt
+                },
                 StoryTitle = story.Title
             }
         ).ToListAsync(cancellationToken);

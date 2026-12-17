@@ -453,7 +453,7 @@ public sealed class StoryGeneratorTests
     }
 
     [Fact]
-    public async Task GenerateAsync_PromptLimitsNewVocabularyToThree()
+    public async Task GenerateAsync_PromptLimitMatchesTheCodeEnforcedCap()
     {
         var client = new RecordingMistralClient();
         client.Enqueue(ValidStory());
@@ -463,7 +463,12 @@ public sealed class StoryGeneratorTests
 
         var content = MessageContent(client);
 
-        Assert.Contains("AT MOST 3 words", content);
+        // The prompt cap must equal the code cap: the template carries the
+        // {maxNewWords} placeholder, filled from StoryWordChecker.
+        Assert.Contains($"AT MOST {StoryWordChecker.MaxNewWordsPerChapter} words", content);
+        Assert.DoesNotContain("{maxNewWords}", content);
+        Assert.Contains("{maxNewWords}", DefaultPrompts.Get(PromptKeys.StoryConstraints));
+        Assert.Contains("{maxNewWords}", DefaultPrompts.Get(PromptKeys.ComicConstraints));
         Assert.Contains("Use ONLY the vocabulary and grammar supplied", content);
         // The model must self-check the count instead of exceeding the cap.
         Assert.Contains("rewrite the chapter", content);
@@ -747,7 +752,8 @@ public sealed class StoryGeneratorTests
 
         Assert.Contains("Never list proper nouns", content);
         Assert.Contains("reuse the same character names", content);
-        Assert.Contains("Every word of a supplied multi-word entry counts as known", content);
+        Assert.Contains("Every word of a supplied entry of up to 4 words counts as known", content);
+        Assert.Contains("longer entries are sentence patterns to imitate", content);
         // Claims must be exhaustive: no unclaimed unknown words.
         Assert.Contains("There are no unimportant words", content);
         // Word-level glosses for notebook vocabulary beat phrase translations.

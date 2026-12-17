@@ -75,4 +75,53 @@ public sealed class StoryWordCheckerTests
         var newWords = StoryWordChecker.FindNewWords("ja tytto tenemme", [], "fi");
         Assert.Equal(["ja", "tytto", "tenemme"], newWords);
     }
+
+    [Fact]
+    public void FindNewWords_TreatsElidedFormsAsSingleTokens()
+    {
+        // "J'ai" must not burn the cap on the fragment "j"; "l'homme" is
+        // allowed when both the clitic "l" and the noun "homme" are known.
+        var newWords = StoryWordChecker.FindNewWords(
+            "J'ai mangé. L'homme est gentil.",
+            ["homme"],
+            "fr");
+
+        Assert.Equal(["gentil"], newWords);
+    }
+
+    [Fact]
+    public void IsFunctionWord_HandlesElision()
+    {
+        Assert.True(StoryWordChecker.IsFunctionWord("j'ai", "fr"));
+        Assert.True(StoryWordChecker.IsFunctionWord("qu'il", "fr"));
+        // "homme" is a content word: the elided form is not a function word.
+        Assert.False(StoryWordChecker.IsFunctionWord("l'homme", "fr"));
+        Assert.False(StoryWordChecker.IsFunctionWord("dell'amica", "it"));
+    }
+
+    [Fact]
+    public void IsPatternTerm_FlagsLongNotebookPhrases()
+    {
+        Assert.False(StoryWordChecker.IsPatternTerm("Vad heter du?"));
+        Assert.False(StoryWordChecker.IsPatternTerm("I speak English"));
+        Assert.True(StoryWordChecker.IsPatternTerm("I can speak French fluently and a bit of Spanish."));
+    }
+
+    [Fact]
+    public void FindNewWords_ExpandedInflectionsAreFunctionWords()
+    {
+        // Common verb forms that used to burn the new-word cap in fr/es/it.
+        Assert.Empty(StoryWordChecker.FindNewWords(
+            "Il vient et il dit bonjour. Elle écoute et elle voit.",
+            [],
+            "fr"));
+        Assert.Empty(StoryWordChecker.FindNewWords(
+            "Ella dice que viene, ve mucho y sabe.",
+            [],
+            "es"));
+        Assert.Empty(StoryWordChecker.FindNewWords(
+            "Lui vede e viene. C'è.",
+            [],
+            "it"));
+    }
 }
