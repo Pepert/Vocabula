@@ -25,6 +25,16 @@ public sealed class StoryGenerator : IStoryGenerator
     private const int StoryMaxTokens = 4096;
     private const int ComicMaxTokens = 6144;
 
+    // Prompt-payload limits: the knowledge block is re-sent on every
+    // rewrite, so it carries only term/baseForm/partOfSpeech (meanings live
+    // in the DB for display) in compact JSON, and the acquired list is
+    // windowed to the most recently used terms (the controller orders by
+    // recency). The code-enforced cap does not need the full list.
+    private const int MaxAcquiredTermsInPrompt = 120;
+    private const int MaxAcquiredSectionChars = 2400;
+
+    private static readonly JsonSerializerOptions SlimJsonOptions = new(JsonSerializerDefaults.Web);
+
     // After this many seconds of rewriting, the latest draft is accepted
     // as-is instead of paying for another full LLM pass: the request budget
     // bounds latency, this bounds spend inside it.
@@ -77,7 +87,7 @@ public sealed class StoryGenerator : IStoryGenerator
             ? "English"
             : definitionLanguageName;
 
-        var knowledgeJson = JsonSerializer.Serialize(knowledge, JsonOptions);
+        var knowledgeJson = SerializeSlimKnowledge(knowledge);
         // The recap of the previous chapter whitelists its words (character
         // names included): they were already presented to the learner, so
         // they neither count against the cap nor deserve underlines.
@@ -191,7 +201,7 @@ public sealed class StoryGenerator : IStoryGenerator
             ? "English"
             : definitionLanguageName;
 
-        var knowledgeJson = JsonSerializer.Serialize(knowledge, JsonOptions);
+        var knowledgeJson = SerializeSlimKnowledge(knowledge);
         var allowedTerms = CollectAllowedTerms(knowledge, acquiredVocabulary, acquiredGrammar, previousStorySummary);
 
         var messages = new List<object>
@@ -431,13 +441,41 @@ public sealed class StoryGenerator : IStoryGenerator
         return fallback;
     }
 
-    private static string BuildAcquiredSection(IReadOnlyList<string>? acquiredVocabulary, IReadOnlyList<string>? acquiredGrammar) =>
-        acquiredVocabulary is { Count: > 0 } || acquiredGrammar is { Count: > 0 }
-            ? "Vocabulary and grammar the learner has already acquired (reuse these first):\n" +
-              string.Join(", ", acquiredVocabulary ?? []) +
-              (acquiredGrammar is { Count: > 0 } ? "\nGrammar: " + string.Join(", ", acquiredGrammar) : "") +
-              "\n\n"
-            : "";
+    /// <summary>Compact prompt payload: only what the generator needs.
+    /// Meanings/evidence are display data and stay in the DB.</summary>
+    private static string SerializeSlimKnowledge(NotebookKnowledge knowledge)
+    {
+        var slim = new
+        {
+            knowledge.TargetLanguage,
+            knowledge.SourceSummary,
+            vocabulary = knowledge.Vocabulary.Select(v => new { v.Term, v.BaseForm, v.PartOfSpeech }),
+            grammarPoints = knowledge.GrammarPoints.Select(g => new { g.Name, g.Explanation, g.Examples }),
+            knowledge.TenseInventory
+        };
+        return JsonSerializer.Serialize(slim, SlimJsonOptions);
+    }
+
+    private static string BuildAcquiredSection(IReadOnlyList<string>? acquiredVocabulary, IReadOnlyList<string>? acquiredGrammar)
+    {
+        if (acquiredVocabulary is not { Count: > 0 } && acquiredGrammar is not { Count: > 0 })
+        {
+            return "";
+        }
+
+        // Windowed: the controller passes terms most recently used first;
+        // cap count and length so rewrites do not re-bill a huge list.
+        var joined = string.Join(", ", (acquiredVocabulary ?? []).Take(MaxAcquiredTermsInPrompt));
+        if (joined.Length > MaxAcquiredSectionChars)
+        {
+            joined = joined[..MaxAcquiredSectionChars];
+        }
+
+        return "Vocabulary and grammar the learner has already acquired (reuse these first):\n" +
+               joined +
+               (acquiredGrammar is { Count: > 0 } ? "\nGrammar: " + string.Join(", ", acquiredGrammar) : "") +
+               "\n\n";
+    }
 
     private async Task<string> BuildRewriteFeedbackAsync(
         IReadOnlyList<string> newWords, string? speakerFeedback, CancellationToken cancellationToken, bool loopDetected = false)

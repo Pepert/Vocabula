@@ -58,11 +58,17 @@ public static class NotebookKnowledgeMerger
             }
         }
 
+        var tenses = knowledges
+            .SelectMany(k => k.TenseInventory ?? [])
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
         return new NotebookKnowledge(
             knowledges[0].TargetLanguage,
             string.Join(" | ", summaries.Where(s => !string.IsNullOrWhiteSpace(s))),
             vocabulary,
             grammar,
-            uncertain);
+            uncertain,
+            tenses.Count > 0 ? tenses : null);
     }
 }

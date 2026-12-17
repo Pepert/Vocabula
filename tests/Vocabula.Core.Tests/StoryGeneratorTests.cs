@@ -453,6 +453,41 @@ public sealed class StoryGeneratorTests
     }
 
     [Fact]
+    public async Task GenerateAsync_KnowledgePayloadIsSlim()
+    {
+        var client = new RecordingMistralClient();
+        client.Enqueue(ValidStory());
+        var generator = new StoryGenerator(client, "mistral-medium-latest");
+
+        await generator.GenerateAsync(Knowledge, "sv", cancellationToken: default);
+
+        var content = MessageContent(client);
+
+        // Term, base form and part of speech go in; meaning/evidence are
+        // display data and stay in the DB, keeping the payload small.
+        Assert.Contains("hej", content);
+        Assert.Contains("interjection", content);
+        Assert.DoesNotContain("hello", content);
+        Assert.DoesNotContain("seen on page", content);
+    }
+
+    [Fact]
+    public async Task GenerateAsync_AcquiredVocabularyIsWindowed()
+    {
+        var client = new RecordingMistralClient();
+        client.Enqueue(ValidStory());
+        var generator = new StoryGenerator(client, "mistral-medium-latest");
+        var manyTerms = Enumerable.Range(1, 200).Select(i => $"word{i}").ToList();
+
+        await generator.GenerateAsync(Knowledge, "sv", acquiredVocabulary: manyTerms, cancellationToken: default);
+
+        var content = MessageContent(client);
+
+        Assert.Contains("word1", content);
+        Assert.DoesNotContain("word200", content);
+    }
+
+    [Fact]
     public async Task GenerateAsync_PromptLimitMatchesTheCodeEnforcedCap()
     {
         var client = new RecordingMistralClient();

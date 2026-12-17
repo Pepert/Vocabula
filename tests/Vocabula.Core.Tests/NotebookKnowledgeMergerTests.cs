@@ -61,4 +61,17 @@ public sealed class NotebookKnowledgeMergerTests
         Assert.Equal("page one | page two", merged.SourceSummary);
         Assert.Equal(["smudged word", "unreadable note"], merged.UncertainItems);
     }
+
+    [Fact]
+    public void Merge_UnionsTenseInventoryAcrossPages()
+    {
+        var a = Knowledge() with { TenseInventory = ["present"] };
+        var b = Knowledge() with { TenseInventory = ["passé composé", "present"] };
+        var c = Knowledge(); // no tenses
+
+        var merged = NotebookKnowledgeMerger.Merge([a, b, c]);
+
+        Assert.Equal(["present", "passé composé"], merged.TenseInventory);
+        Assert.Null(NotebookKnowledgeMerger.Merge([Knowledge(), Knowledge()]).TenseInventory);
+    }
 }

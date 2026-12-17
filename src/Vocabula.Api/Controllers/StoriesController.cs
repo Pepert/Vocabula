@@ -135,8 +135,13 @@ public sealed class StoriesController : ControllerBase
 
             // Everything the learner has acquired so far, so the story stays
             // close to their actual level (not just the latest extraction).
+            // Most recently used first, capped: the prompt payload is
+            // windowed to this list (see StoryGenerator), so a large
+            // vocabulary no longer bloats every request and rewrite.
             var acquiredVocabulary = await _dbContext.VocabularyItems
                 .Where(v => v.LearningProfileId == learningProfile.Id)
+                .OrderByDescending(v => v.LastUsedAt ?? v.FirstSeenAt)
+                .Take(150)
                 .Select(v => v.Term)
                 .ToListAsync(cancellationToken);
             var acquiredGrammar = await _dbContext.GrammarPoints
