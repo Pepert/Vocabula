@@ -207,6 +207,7 @@ Your previous answer was not valid JSON (it was cut off or malformed). Return th
   "properties": {
     "targetLanguage": { "type": "string" },
     "sourceSummary": { "type": "string" },
+    "tenseInventory": { "type": "array", "items": { "type": "string" } },
     "vocabulary": {
       "type": "array",
       "items": {
@@ -218,7 +219,10 @@ Your previous answer was not valid JSON (it was cut off or malformed). Return th
           "baseForm": { "type": "string" },
           "meaning": { "type": "string" },
           "partOfSpeech": { "type": "string" },
-          "evidence": { "type": "string" }
+          "evidence": { "type": "string" },
+          "entryKind": { "type": "string", "enum": ["word", "pattern"] },
+          "gender": { "type": "string" },
+          "tense": { "type": "string" }
         }
       }
     },
@@ -246,7 +250,7 @@ STRICT CONSTRAINTS: 1. Write at beginner level with short, simple sentences. 2. 
 """,
         [PromptKeys.StoryUser] = """
 {continuation}{targetLanguage}.
-{constraints}{previousSummarySection}{storyStateSection}{beatSection}{acquiredSection}Approved notebook knowledge:
+{constraints}{previousSummarySection}{storyStateSection}{beatSection}{acquiredSection}Approved notebook knowledge (words: term, base form, part of speech; grammar: name, explanation, examples):
 {knowledgeJson}
 """,
         [PromptKeys.ComicConstraints] = """
@@ -256,14 +260,14 @@ STRICT CONSTRAINTS: 1. Write at beginner level with short, simple sentences in t
 """,
         [PromptKeys.ComicUser] = """
 {continuation}{targetLanguage}.
-{constraints}{previousSummarySection}{storyStateSection}{beatSection}{acquiredSection}Approved notebook knowledge:
+{constraints}{previousSummarySection}{storyStateSection}{beatSection}{acquiredSection}Approved notebook knowledge (words: term, base form, part of speech; grammar: name, explanation, examples):
 {knowledgeJson}
 """,
         [PromptKeys.StoryRewriteFeedback] = """
 Your chapter uses more than {maxNewWords} words that are not in the supplied lists: {newWords}. Rewrite the chapter with the same constraints and the same JSON output format, replacing these words with supplied vocabulary wherever possible. Keep the same story and the same summary, and keep the requested length (2 to 5 paragraphs) — do not shorten the chapter.
 """,
         [PromptKeys.ExtractUser] = """
-Analyze this language-learning notebook page. {languageContext}Extract only vocabulary and grammar supported by visible evidence. Preserve the studied-language spelling. Give meanings and explanations in {definitionLanguage}. Put unreadable or ambiguous content in uncertainItems instead of guessing. Return JSON matching the supplied schema.
+Analyze this language-learning notebook page. {languageContext}Extract only vocabulary and grammar supported by visible evidence. Preserve the studied-language spelling. Give meanings and explanations in {definitionLanguage}. Put unreadable or ambiguous content in uncertainItems instead of guessing. Classify each vocabulary entry: entryKind "word" for one content word (noun, verb, adjective, adverb) with its baseForm, partOfSpeech, gender for nouns in gendered languages, and tense for verb forms; entryKind "pattern" for a sentence or phrase to imitate (full text as term, baseForm = its main content word). Never store a sentence of 5+ words as a "word" entry: decompose it into word entries plus one pattern entry. Also fill tenseInventory with every tense or mood visibly studied on the page (for example ["present", "passe compose"]). Return JSON matching the supplied schema.
 """,
     };
 
