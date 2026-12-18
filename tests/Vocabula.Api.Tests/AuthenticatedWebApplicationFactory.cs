@@ -74,7 +74,7 @@ public sealed class AuthenticatedWebApplicationFactory : WebApplicationFactory<P
         "Hej! sade hon och log.",
         ["hej"],
         ["present tense"],
-        [],
+        ["sade"],
         "Hon säger hej.",
         [new NewWordDefinition("sade", "said")],
         [new WordGloss("hej", "hello (word-level gloss)")],

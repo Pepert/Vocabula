@@ -527,6 +527,40 @@ public sealed class StoryFlowTests
     private sealed record ComicStub(string Title, List<ComicPanelStub> Panels);
     private sealed record GenerateResultStub(int ChapterNumber, object? Story, ComicStub? Comic);
 
+    [Fact]
+    public async Task Generate_UnclaimedNewWord_IsStillUnderlinedWithPlaceholder()
+    {
+        using var factory = new AuthenticatedWebApplicationFactory();
+        using var client = factory.CreateClient();
+        factory.SeedUser(learningLanguage: "sv");
+
+        // The model used "vänta" but forgot to claim it in newWords: the
+        // code-computed set still contains it, so it must be underlined
+        // (blue) with a placeholder definition, never plain text.
+        factory.StoryResult = factory.StoryResult with
+        {
+            Story = "Hej! Vänta! sade hon och log.",
+            PotentiallyNewLanguage = ["vänta", "sade"]
+        };
+
+        using var form = AuthenticatedWebApplicationFactory.NotebookForm(imageCount: 1);
+        var knowledge = await (await client.PostAsync("/api/knowledge/extract", form))
+            .Content.ReadFromJsonAsync<NotebookKnowledge>(JsonOptions);
+        using var generate = await client.PostAsync(
+            "/api/stories/generate",
+            AuthenticatedWebApplicationFactory.KnowledgeJson(knowledge!));
+        Assert.Equal(HttpStatusCode.OK, generate.StatusCode);
+
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<VocabulaDbContext>();
+        var words = await db.ChapterNewWords
+            .OrderBy(w => w.Position)
+            .Select(w => new { w.Word, w.Definition, w.Kind })
+            .ToListAsync();
+        Assert.Contains(words, w => w.Word == "vänta" && w.Definition == "—" && w.Kind == "ai");
+        Assert.Contains(words, w => w.Word == "sade" && w.Definition == "said" && w.Kind == "ai");
+    }
+
     private sealed record ChaptersStub(ChapterStub[] Chapters);
 
     private sealed record ComicImageStub(List<string> Panels);
