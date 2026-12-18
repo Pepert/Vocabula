@@ -45,6 +45,7 @@ internal static class ComicPagePrompt
         sb.Append("Each quoted line is spoken ONLY by its named speaker, with the speech bubble attached to that character - no other character in the panel speaks. ");
         sb.Append("Every person named in a panel's scene must appear in that panel, drawn exactly once. ");
         sb.Append("Characters, Appearance and Clothes are EXACT: never change hairstyle, hair length or color, facial features, or outfit. ");
+        sb.Append("Draw every character IDENTICALLY in every panel: same hair, same face, same outfit, same build - a character's appearance never changes from panel to panel, and every panel shows only the characters named in that panel's scene. ");
         sb.Append("Reading order: in every panel, place the speakers left to right in the SAME order as their quoted lines (the first line's speaker leftmost), so the dialogue is read in the written order. ");
         sb.Append("Do not add scenes, panels, or dialogue.");
         return sb.ToString();
