@@ -25,6 +25,12 @@ public sealed class StoryGenerator : IStoryGenerator
     private const int StoryMaxTokens = 4096;
     private const int ComicMaxTokens = 6144;
 
+    // Minimum number of distinct notebook content words a chapter should
+    // actually use (capped by what the learner knows). Coherence always
+    // wins: the rewrite feedback says so explicitly, and the consistency
+    // gate is the backstop against word-stuffing.
+    private const int MinVocabUsage = 5;
+
     // Prompt-payload limits: the knowledge block is re-sent on every
     // rewrite, so it carries only term/baseForm/partOfSpeech (meanings live
     // in the DB for display) in compact JSON, and the acquired list is
@@ -150,11 +156,13 @@ public sealed class StoryGenerator : IStoryGenerator
             // verified programmatically instead of trusted.
             var newWords = StoryWordChecker.FindNewWords(story.Story, allowedTerms, targetLanguageCode);
             var loopDetected = StoryLoopDetector.IsLoop(previousChapterContent, story.Story);
+            var usage = VocabUsage(story.Story, knowledge, acquiredVocabulary, targetLanguageCode);
+            var usageOk = usage.Used >= usage.Required;
 
             // Once the rewrite time budget is spent, accept the latest draft
             // instead of paying for another full pass.
             var outOfTime = rewrites > 0 && stopwatch.Elapsed.TotalSeconds >= _maxRewriteElapsedSeconds;
-            if ((newWords.Count <= StoryWordChecker.MaxNewWordsPerChapter || rewrites >= MaxRewrites || outOfTime)
+            if (((newWords.Count <= StoryWordChecker.MaxNewWordsPerChapter && usageOk) || rewrites >= MaxRewrites || outOfTime)
                 && (!loopDetected || rewrites >= MaxRewrites || outOfTime))
             {
                 // Optional small-model quality gate (contradictions, unnatural
@@ -193,7 +201,7 @@ public sealed class StoryGenerator : IStoryGenerator
 
             rewrites++;
             messages.Add(new { role = "assistant", content = JsonSerializer.Serialize(story, JsonOptions) });
-            messages.Add(new { role = "user", content = await BuildRewriteFeedbackAsync(newWords, null, cancellationToken, loopDetected) });
+            messages.Add(new { role = "user", content = await BuildRewriteFeedbackAsync(newWords, null, cancellationToken, loopDetected, UsageFeedback(usage, usageOk)) });
         }
     }
 
@@ -274,8 +282,10 @@ public sealed class StoryGenerator : IStoryGenerator
             var speakerFeedback = SpeakerBalanceFeedback(comic);
             var loopDetected = StoryLoopDetector.IsLoop(previousChapterContent, transcript);
 
+            var usage = VocabUsage(transcript, knowledge, acquiredVocabulary, targetLanguageCode);
+            var usageOk = usage.Used >= usage.Required;
             var outOfTime = rewrites > 0 && stopwatch.Elapsed.TotalSeconds >= _maxRewriteElapsedSeconds;
-            if (((newWords.Count <= StoryWordChecker.MaxNewWordsPerChapter && speakerFeedback == null) || rewrites >= MaxRewrites || outOfTime)
+            if (((newWords.Count <= StoryWordChecker.MaxNewWordsPerChapter && speakerFeedback == null && usageOk) || rewrites >= MaxRewrites || outOfTime)
                 && (!loopDetected || rewrites >= MaxRewrites || outOfTime))
             {
                 if (_consistencyModel != null && rewrites < MaxRewrites)
@@ -306,7 +316,7 @@ public sealed class StoryGenerator : IStoryGenerator
 
             rewrites++;
             messages.Add(new { role = "assistant", content = JsonSerializer.Serialize(comic, JsonOptions) });
-            messages.Add(new { role = "user", content = await BuildRewriteFeedbackAsync(newWords, speakerFeedback, cancellationToken, loopDetected) });
+            messages.Add(new { role = "user", content = await BuildRewriteFeedbackAsync(newWords, speakerFeedback, cancellationToken, loopDetected, UsageFeedback(usage, usageOk)) });
         }
     }
 
@@ -506,8 +516,67 @@ public sealed class StoryGenerator : IStoryGenerator
                "\n\n";
     }
 
+    /// <summary>How many distinct notebook content words the chapter text
+    /// actually uses, the required minimum (capped by what exists), and a
+    /// few unused terms to suggest. Function words never count.</summary>
+    private static (int Used, int Required, IReadOnlyList<string> Missing) VocabUsage(
+        string text, NotebookKnowledge knowledge, IReadOnlyList<string>? acquiredVocabulary, string languageCode)
+    {
+        var contentWords = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var term in acquiredVocabulary ?? [])
+        {
+            if (!StoryWordChecker.IsPatternTerm(term))
+            {
+                foreach (var word in StoryWordChecker.Tokenize(term))
+                {
+                    contentWords.Add(word);
+                }
+            }
+        }
+
+        foreach (var entry in knowledge.Vocabulary)
+        {
+            if (!StoryWordChecker.IsPatternTerm(entry.Term))
+            {
+                foreach (var word in StoryWordChecker.Tokenize(entry.Term))
+                {
+                    contentWords.Add(word);
+                }
+            }
+
+            contentWords.Add(entry.BaseForm.ToLowerInvariant());
+        }
+
+        foreach (var word in contentWords.ToList())
+        {
+            if (StoryWordChecker.IsFunctionWord(word, languageCode))
+            {
+                contentWords.Remove(word);
+            }
+        }
+
+        var required = Math.Min(MinVocabUsage, contentWords.Count);
+        var used = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var word in StoryWordChecker.Tokenize(text))
+        {
+            if (contentWords.Contains(word))
+            {
+                used.Add(word);
+            }
+        }
+
+        return (used.Count, required, contentWords.Except(used).Take(10).ToList());
+    }
+
+    private static string? UsageFeedback((int Used, int Required, IReadOnlyList<string> Missing) usage, bool usageOk) =>
+        usageOk
+            ? null
+            : $" VOCABULARY USE: this chapter uses only {usage.Used} of the supplied vocabulary words (minimum {usage.Required}). "
+              + "Weave more of these supplied words into the plot NATURALLY - coherence and natural speech come FIRST, "
+              + "never force a word that breaks the story or sounds unnatural: " + string.Join(", ", usage.Missing) + ".";
+
     private async Task<string> BuildRewriteFeedbackAsync(
-        IReadOnlyList<string> newWords, string? speakerFeedback, CancellationToken cancellationToken, bool loopDetected = false)
+        IReadOnlyList<string> newWords, string? speakerFeedback, CancellationToken cancellationToken, bool loopDetected = false, string? usageFeedback = null)
     {
         var template = await _prompts.GetAsync(PromptKeys.StoryRewriteFeedback, cancellationToken);
         var feedback = PromptFill.Fill(template, new Dictionary<string, string>
@@ -516,6 +585,7 @@ public sealed class StoryGenerator : IStoryGenerator
             ["newWords"] = string.Join(", ", newWords)
         });
         var message = (speakerFeedback == null ? feedback : feedback + " " + speakerFeedback)
+            + (usageFeedback ?? "")
             + " Keep the story beat of this chapter (see the beat section in the request above).";
         if (loopDetected)
         {
