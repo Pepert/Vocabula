@@ -133,22 +133,6 @@ public sealed class StoriesController : ControllerBase
             var storyEntity = await _dbContext.Stories
                 .FirstOrDefaultAsync(s => s.LearningProfileId == learningProfile.Id, cancellationToken);
 
-            // Everything the learner has acquired so far, so the story stays
-            // close to their actual level (not just the latest extraction).
-            // Most recently used first, capped: the prompt payload is
-            // windowed to this list (see StoryGenerator), so a large
-            // vocabulary no longer bloats every request and rewrite.
-            var acquiredVocabulary = await _dbContext.VocabularyItems
-                .Where(v => v.LearningProfileId == learningProfile.Id)
-                .OrderByDescending(v => v.LastUsedAt ?? v.FirstSeenAt)
-                .Take(150)
-                .Select(v => v.Term)
-                .ToListAsync(cancellationToken);
-            var acquiredGrammar = await _dbContext.GrammarPoints
-                .Where(g => g.LearningProfileId == learningProfile.Id)
-                .Select(g => g.Name)
-                .ToListAsync(cancellationToken);
-
             // Words introduced by earlier chapters are already learned:
             // whitelist them too, so the model cannot re-introduce them in a
             // later chapter (the recap alone only covers the last chapter).
@@ -164,7 +148,29 @@ public sealed class StoriesController : ControllerBase
                     .Select(w => w.Word)
                     .ToListAsync(cancellationToken);
             }
-            var allAcquiredVocabulary = acquiredVocabulary.Concat(previousChapterWords).ToList();
+
+            // Everything the learner has acquired so far, so the story stays
+            // close to their actual level (not just the latest extraction).
+            // Ordered "never used in any chapter" first, then least recently
+            // used, capped: the prompt payload is windowed to this list (see
+            // StoryGenerator), so the words the learner still needs to see
+            // lead the list and a large vocabulary no longer bloats requests.
+            var usedWords = new HashSet<string>(previousChapterWords, StringComparer.Ordinal);
+            var acquiredVocabulary = await _dbContext.VocabularyItems
+                .Where(v => v.LearningProfileId == learningProfile.Id)
+                .Select(v => new { v.Term, v.LastUsedAt, v.FirstSeenAt })
+                .ToListAsync(cancellationToken);
+            var acquiredTerms = acquiredVocabulary
+                .OrderBy(v => StoryWordChecker.Tokenize(v.Term).Any(usedWords.Contains) ? 1 : 0)
+                .ThenBy(v => v.LastUsedAt ?? v.FirstSeenAt)
+                .Take(150)
+                .Select(v => v.Term)
+                .ToList();
+            var acquiredGrammar = await _dbContext.GrammarPoints
+                .Where(g => g.LearningProfileId == learningProfile.Id)
+                .Select(g => g.Name)
+                .ToListAsync(cancellationToken);
+            var allAcquiredVocabulary = acquiredTerms.Concat(previousChapterWords).ToList();
 
             var generateStopwatch = Stopwatch.StartNew();
             // Chapter number is needed BEFORE generation: the genre beat

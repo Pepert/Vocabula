@@ -520,7 +520,7 @@ public sealed class StoryGeneratorTests
     public async Task GenerateAsync_AcquiredVocabularyIsWindowed()
     {
         var client = new RecordingMistralClient();
-        client.Enqueue(ValidStory());
+        client.Enqueue(ValidStory() with { Story = "word1 word2 word3 word4 word5. Hej!" });
         var generator = new StoryGenerator(client, "mistral-medium-latest");
         var manyTerms = Enumerable.Range(1, 200).Select(i => $"word{i}").ToList();
 
@@ -530,6 +530,48 @@ public sealed class StoryGeneratorTests
 
         Assert.Contains("word1", content);
         Assert.DoesNotContain("word200", content);
+    }
+
+    [Fact]
+    public async Task GenerateAsync_LowVocabUsage_TriggersRewriteListingUnusedWords()
+    {
+        var client = new RecordingMistralClient();
+        client.Enqueue(ValidStory() with { Story = "Ja. Det är fint." });
+        client.Enqueue(ValidStory() with { Story = "Kaffe, läkare, pojkvän, Solna och Örebro. Hej!" });
+        var generator = new StoryGenerator(client, "mistral-medium-latest");
+        var acquired = new[] { "kaffe", "läkare", "pojkvän", "Solna", "Örebro" };
+
+        await generator.GenerateAsync(Knowledge, "sv", acquiredVocabulary: acquired, cancellationToken: default);
+
+        Assert.Equal(2, client.Requests.Count);
+        var second = JsonSerializer.SerializeToDocument(client.Requests[1]);
+        var lastUser = second.RootElement.GetProperty("messages").EnumerateArray()
+            .Last(m => m.GetProperty("role").GetString() == "user")
+            .GetProperty("content").GetString()!;
+        Assert.Contains("VOCABULARY USE", lastUser);
+        Assert.Contains("coherence and natural speech come FIRST", lastUser);
+        Assert.Contains("kaffe", lastUser);
+    }
+
+    [Fact]
+    public async Task GenerateAsync_SufficientVocabUsage_NoExtraRewrite()
+    {
+        var client = new RecordingMistralClient();
+        client.Enqueue(ValidStory() with { Story = "Kaffe, läkare, pojkvän, Solna och Örebro." });
+        var generator = new StoryGenerator(client, "mistral-medium-latest");
+        var acquired = new[] { "kaffe", "läkare", "pojkvän", "Solna", "Örebro" };
+
+        await generator.GenerateAsync(Knowledge, "sv", acquiredVocabulary: acquired, cancellationToken: default);
+
+        Assert.Single(client.Requests);
+    }
+
+    [Fact]
+    public async Task GenerateAsync_PromptRequiresVocabUsageButPrioritizesNaturalness()
+    {
+        Assert.Contains("VOCABULARY USE", DefaultPrompts.Get(PromptKeys.StoryConstraints));
+        Assert.Contains("Coherence and natural speech come FIRST", DefaultPrompts.Get(PromptKeys.StoryConstraints));
+        Assert.Contains("VOCABULARY USE", DefaultPrompts.Get(PromptKeys.ComicConstraints));
     }
 
     [Fact]
@@ -714,7 +756,7 @@ public sealed class StoryGeneratorTests
     public async Task GenerateAsync_WithAcquiredKnowledge_IncludesItInPrompt()
     {
         var client = new RecordingMistralClient();
-        client.Enqueue(ValidStory());
+        client.Enqueue(ValidStory() with { Story = "Hus, katt, springer. Hej!" });
         var generator = new StoryGenerator(client, "mistral-medium-latest");
 
         await generator.GenerateAsync(
@@ -873,7 +915,7 @@ public sealed class StoryGeneratorTests
         var client = new RecordingMistralClient();
         client.Enqueue(new GeneratedStory(
             "Vad heter du?",
-            "Vad heter du? Jag heter Erik!",
+            "Vad heter du? Jag heter Erik! Hej!",
             ["hej"],
             [],
             [],
