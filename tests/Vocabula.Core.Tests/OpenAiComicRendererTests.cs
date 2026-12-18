@@ -71,7 +71,10 @@ public sealed class OpenAiComicRendererTests
         Assert.Contains("never change hairstyle, hair length or color, facial features, or outfit", prompt);
         Assert.Contains("IDENTICALLY in every panel", prompt);
         Assert.Contains("appearance never changes from panel to panel", prompt);
-        Assert.Contains("place the speakers left to right in the SAME order as their quoted lines", prompt);
+        Assert.Contains("in EVERY panel, place the speakers left to right in the SAME order as their quoted lines", prompt);
+        Assert.Contains("a reply never sits left of the line it answers", prompt);
+        Assert.Contains("Environment universe: every panel's background belongs to the SAME world as the Setting above", prompt);
+        Assert.Contains("never modern buildings", prompt);
         Assert.Contains("Do not add scenes, panels, or dialogue.", prompt);
     }
 

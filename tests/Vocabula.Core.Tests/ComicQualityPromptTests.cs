@@ -55,4 +55,14 @@ public sealed class ComicQualityPromptTests
     {
         Assert.Contains("never mix languages", DefaultPrompts.Get(PromptKeys.ExtractUser));
     }
+
+    [Fact]
+    public void Constraints_KeepSettingUniverseCoherent()
+    {
+        // Scenes may move within the declared setting (a door leads to
+        // another room of the same castle), but never jump universes.
+        Assert.Contains("SETTING UNIVERSE", DefaultPrompts.Get(PromptKeys.StoryConstraints));
+        Assert.Contains("SETTING UNIVERSE", DefaultPrompts.Get(PromptKeys.ComicConstraints));
+        Assert.Contains("no castle to modern hotel", DefaultPrompts.Get(PromptKeys.StoryConstraints));
+    }
 }

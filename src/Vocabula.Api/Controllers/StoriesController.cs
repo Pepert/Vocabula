@@ -205,6 +205,7 @@ public sealed class StoriesController : ControllerBase
             string? comicJson = null;
             string summary;
             IReadOnlyList<NewWordDefinition> newWords;
+            IReadOnlyList<string> computedNewWords;
             IReadOnlyList<WordGloss> wordGlosses;
             StoryState storyState;
 
@@ -230,6 +231,7 @@ public sealed class StoriesController : ControllerBase
                 comicJson = JsonSerializer.Serialize(comic, new JsonSerializerOptions(JsonSerializerDefaults.Web));
                 summary = comic.Summary;
                 newWords = comic.NewWords;
+                computedNewWords = comic.PotentiallyNewLanguage;
                 wordGlosses = comic.WordGlosses;
                 storyState = comic.StoryState;
             }
@@ -251,6 +253,7 @@ public sealed class StoriesController : ControllerBase
                 content = story.Story;
                 summary = story.Summary;
                 newWords = story.NewWords;
+                computedNewWords = story.PotentiallyNewLanguage;
                 wordGlosses = story.WordGlosses;
                 storyState = story.StoryState;
             }
@@ -295,17 +298,27 @@ public sealed class StoriesController : ControllerBase
             _dbContext.StoryChapters.Add(chapter);
 
             // The words this chapter introduced (blue underline), for the
-            // dotted-underline feature on the reading page.
+            // dotted-underline feature on the reading page. Every word the
+            // code verified as new is underlined - using the model's
+            // definition when it claimed the word, a placeholder otherwise:
+            // an unclaimed new word must never render as plain text (it
+            // would look known without ever being taught).
+            var definitionByWord = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var claim in newWords)
+            {
+                definitionByWord.TryAdd(claim.Word, claim.Definition);
+            }
+
             var position = 0;
-            foreach (var newWord in newWords)
+            foreach (var word in computedNewWords)
             {
                 _dbContext.ChapterNewWords.Add(new Domain.ChapterNewWord
                 {
                     Id = Guid.NewGuid(),
                     ChapterId = chapter.Id,
-                    Word = newWord.Word,
-                    Definition = newWord.Definition,
-                    Kind = newWord.Kind ?? NewWordKinds.Ai,
+                    Word = word,
+                    Definition = definitionByWord.TryGetValue(word, out var definition) ? definition : "—",
+                    Kind = NewWordKinds.Ai,
                     Position = position++
                 });
             }
@@ -359,9 +372,7 @@ public sealed class StoriesController : ControllerBase
                 glossByWord.TryAdd(gloss.Word.ToLowerInvariant(), gloss.Gloss);
             }
 
-            var underlinedWords = new HashSet<string>(
-                newWords.Select(entry => entry.Word.ToLowerInvariant()),
-                StringComparer.Ordinal);
+            var underlinedWords = new HashSet<string>(computedNewWords, StringComparer.Ordinal);
             foreach (var word in StoryWordChecker.Tokenize(content).Distinct())
             {
                 // Nothing to show without a definition.
