@@ -54,9 +54,56 @@ public sealed class StoriesController : ControllerBase
         _logger = logger;
     }
 
+    /// <summary>
+    /// Stored-knowledge readiness for the active language profile: whether
+    /// "create from my vocabulary" is unlocked, and the counts the client
+    /// shows in its upsell popup. Read-only; the generate endpoint
+    /// re-checks the same threshold server-side.
+    /// </summary>
+    [HttpGet("chapter-eligibility")]
+    public async Task<ActionResult<ChapterEligibilityResponse>> ChapterEligibilityAsync(
+        CancellationToken cancellationToken)
+    {
+        var userId = await _currentAppUser.GetUserIdAsync();
+        var user = await _dbContext.AppUsers
+            .FirstOrDefaultAsync(u => u.Id == userId, cancellationToken);
+        if (user?.LearningLanguage == null)
+        {
+            return BadRequest(new ProblemDetails
+            {
+                Title = "Learning language not chosen",
+                Detail = "Choose the language you are learning in the app's settings first."
+            });
+        }
+
+        var learningProfile = await _dbContext.LearningProfiles
+            .FirstOrDefaultAsync(lp => lp.UserId == userId && lp.LanguageCode == user.LearningLanguage, cancellationToken);
+        if (learningProfile == null)
+        {
+            return BadRequest(new ProblemDetails
+            {
+                Title = "Learning profile not found",
+                Detail = $"No learning profile found for the active language '{user.LearningLanguage}'. Add learning material first."
+            });
+        }
+
+        var vocabularyCount = await _dbContext.VocabularyItems
+            .CountAsync(v => v.LearningProfileId == learningProfile.Id, cancellationToken);
+        var grammarCount = await _dbContext.GrammarPoints
+            .CountAsync(g => g.LearningProfileId == learningProfile.Id, cancellationToken);
+
+        return Ok(new ChapterEligibilityResponse(
+            vocabularyCount,
+            grammarCount,
+            ChapterFromVocabularyPolicy.MinVocabularyItems,
+            ChapterFromVocabularyPolicy.MinGrammarPoints,
+            ChapterFromVocabularyPolicy.IsEligible(vocabularyCount, grammarCount)));
+    }
+
     [HttpPost("generate")]
     public async Task<ActionResult<GenerateChapterResponse>> GenerateAsync(
         [FromBody] NotebookKnowledge knowledge,
+        [FromQuery] string? source,
         CancellationToken cancellationToken)
     {
         if (knowledge == null)
@@ -65,6 +112,22 @@ public sealed class StoriesController : ControllerBase
             {
                 Title = "Missing request body",
                 Detail = "Please provide NotebookKnowledge in the request body."
+            });
+        }
+
+        // "notebook" (default) generates from the freshly extracted pages;
+        // "vocabulary" generates from the profile's stored knowledge only.
+        // A query parameter keeps older app builds (which post the bare
+        // knowledge body) working unchanged.
+        var chapterSource = string.IsNullOrWhiteSpace(source)
+            ? ChapterFromVocabularyPolicy.SourceNotebook
+            : source.Trim().ToLowerInvariant();
+        if (chapterSource is not (ChapterFromVocabularyPolicy.SourceNotebook or ChapterFromVocabularyPolicy.SourceVocabulary))
+        {
+            return BadRequest(new ProblemDetails
+            {
+                Title = "Unknown chapter source",
+                Detail = $"'source' must be '{ChapterFromVocabularyPolicy.SourceNotebook}' or '{ChapterFromVocabularyPolicy.SourceVocabulary}'."
             });
         }
 
@@ -126,6 +189,51 @@ public sealed class StoriesController : ControllerBase
                     Detail = $"You can write up to {StoryQuota.MaxChaptersPerDay} chapters per day. The next chapter unlocks at {resetsAtUtc:HH:mm} UTC.",
                     Status = 429
                 });
+            }
+
+            // "vocabulary" source: the chapter is written from the vocabulary
+            // and grammar already stored on this profile, not from freshly
+            // extracted pages. The threshold is enforced server-side so the
+            // quality guard cannot be bypassed by calling the API directly;
+            // a rejected request creates no chapter and bills no quota.
+            if (chapterSource == ChapterFromVocabularyPolicy.SourceVocabulary)
+            {
+                var storedVocabularyCount = await _dbContext.VocabularyItems
+                    .CountAsync(v => v.LearningProfileId == learningProfile.Id, cancellationToken);
+                var storedGrammarCount = await _dbContext.GrammarPoints
+                    .CountAsync(g => g.LearningProfileId == learningProfile.Id, cancellationToken);
+                if (!ChapterFromVocabularyPolicy.IsEligible(storedVocabularyCount, storedGrammarCount))
+                {
+                    return UnprocessableEntity(new ProblemDetails
+                    {
+                        Title = "Not enough stored vocabulary",
+                        Detail = $"Creating a chapter from stored vocabulary needs at least " +
+                                 $"{ChapterFromVocabularyPolicy.MinVocabularyItems} vocabulary items and " +
+                                 $"{ChapterFromVocabularyPolicy.MinGrammarPoints} grammar rules; this profile has " +
+                                 $"{storedVocabularyCount} and {storedGrammarCount}. Add learning material first.",
+                        Status = StatusCodes.Status422UnprocessableEntity,
+                        Extensions =
+                        {
+                            ["vocabularyCount"] = storedVocabularyCount,
+                            ["grammarCount"] = storedGrammarCount,
+                            ["minVocabulary"] = ChapterFromVocabularyPolicy.MinVocabularyItems,
+                            ["minGrammar"] = ChapterFromVocabularyPolicy.MinGrammarPoints
+                        }
+                    });
+                }
+
+                // Whatever the client sends, this source generates from
+                // stored knowledge only: the extracted payload is emptied
+                // server-side. The generator already receives the stored
+                // vocabulary and grammar separately (acquired sections).
+                knowledge = knowledge with
+                {
+                    SourceSummary = "",
+                    Vocabulary = [],
+                    GrammarPoints = [],
+                    UncertainItems = [],
+                    TenseInventory = null
+                };
             }
 
             // Find or create story, and pass its summary so the new chapter
@@ -306,7 +414,13 @@ public sealed class StoriesController : ControllerBase
             var definitionByWord = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             foreach (var claim in newWords)
             {
-                definitionByWord.TryAdd(claim.Word, claim.Definition);
+                // A null/whitespace definition counts as undeclared (the
+                // word keeps the placeholder dash); passing it to TryAdd
+                // would throw ArgumentNullException and 500 the request.
+                if (!string.IsNullOrWhiteSpace(claim.Definition))
+                {
+                    definitionByWord.TryAdd(claim.Word, claim.Definition);
+                }
             }
 
             var position = 0;
@@ -754,6 +868,13 @@ public sealed class StoriesController : ControllerBase
 }
 
 public sealed record GenerateChapterResponse(int ChapterNumber, GeneratedStory? Story, ComicStrip? Comic);
+
+public sealed record ChapterEligibilityResponse(
+    int VocabularyCount,
+    int GrammarCount,
+    int MinVocabulary,
+    int MinGrammar,
+    bool Eligible);
 
 public sealed record StoryChapterResponse(
     int ChapterNumber,

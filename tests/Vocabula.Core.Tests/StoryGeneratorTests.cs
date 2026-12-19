@@ -349,13 +349,16 @@ public sealed class StoryGeneratorTests
     public async Task GenerateComicAsync_BalancedSpeakers_NoRewriteRequested()
     {
         var client = new RecordingMistralClient();
+        // "heter" and "erik" are outside the "hej" vocabulary: they must be
+        // declared in newWords, otherwise the claim-completeness rule (not
+        // the speaker balance) would trigger the rewrite this test excludes.
         client.Enqueue(new ComicStrip(
             "Hej",
             [new ComicPanel("🏠", [new ComicLine("Anna", "Hej!"), new ComicLine("Erik", "Hej!")]),
              new ComicPanel("☕", [new ComicLine("Anna", "Vad heter du?"), new ComicLine("Erik", "Erik.")])],
             [],
             "Anna och Erik säger hej.",
-            [],
+            [new NewWordDefinition("heter", "is called"), new NewWordDefinition("erik", "Erik (name)")],
             [],
             SampleState));
         var generator = new StoryGenerator(client, "mistral-medium-latest");
@@ -363,6 +366,55 @@ public sealed class StoryGeneratorTests
         await generator.GenerateComicAsync(Knowledge, "sv", cancellationToken: default);
 
         Assert.Single(client.Requests);
+    }
+
+    [Fact]
+    public async Task GenerateAsync_UndeclaredNewWord_TriggersRewriteNamingTheWord()
+    {
+        var client = new RecordingMistralClient();
+        // "sade" is used in the text but not declared in newWords: the
+        // reader would see a blue underline with the placeholder dash
+        // instead of a translation, so a rewrite must be requested.
+        client.Enqueue(ValidStory() with { NewWords = [] });
+        client.Enqueue(ValidStory());
+        var generator = new StoryGenerator(client, "mistral-medium-latest");
+
+        var story = await generator.GenerateAsync(Knowledge, "sv", cancellationToken: default);
+
+        Assert.Equal(2, client.Requests.Count);
+        var retry = JsonSerializer.SerializeToDocument(client.Requests[1])
+            .RootElement.GetProperty("messages");
+        var feedback = retry[retry.GetArrayLength() - 1].GetProperty("content").GetString()!;
+        Assert.Contains("UNDECLARED WORDS", feedback);
+        Assert.Contains("sade", feedback);
+        Assert.Equal(["sade"], story.PotentiallyNewLanguage);
+    }
+
+    [Fact]
+    public async Task GenerateComicAsync_UndeclaredNewWord_TriggersRewriteNamingTheWord()
+    {
+        var client = new RecordingMistralClient();
+        // Balanced speakers, within the cap, vocabulary used - the only
+        // failing rule is the undeclared "klockan".
+        client.Enqueue(new ComicStrip(
+            "Kapitel",
+            [new ComicPanel("🏠", [new ComicLine("Anna", "Hej! klockan."), new ComicLine("Erik", "Hej!")])],
+            [],
+            "Anna säger hej.",
+            [],
+            [],
+            SampleState));
+        client.Enqueue(ComicSample());
+        var generator = new StoryGenerator(client, "mistral-medium-latest");
+
+        await generator.GenerateComicAsync(Knowledge, "sv", cancellationToken: default);
+
+        Assert.Equal(2, client.Requests.Count);
+        var retry = JsonSerializer.SerializeToDocument(client.Requests[1])
+            .RootElement.GetProperty("messages");
+        var feedback = retry[retry.GetArrayLength() - 1].GetProperty("content").GetString()!;
+        Assert.Contains("UNDECLARED WORDS", feedback);
+        Assert.Contains("klockan", feedback);
     }
 
     [Fact]
@@ -811,9 +863,9 @@ public sealed class StoryGeneratorTests
     public async Task GenerateAsync_DropsClaimsNotPresentInTheStory()
     {
         // Claims are verified against the text: words that are not in the
-        // story are dropped, words that appear keep their definition even
-        // when the code's computed list differs (the model knows what is
-        // worth learning — e.g. it will not claim proper nouns).
+        // story are dropped. Every computed new word must be declared
+        // (claim completeness), so the fixture declares them all plus one
+        // fantasy claim that must not survive.
         var client = new RecordingMistralClient();
         client.Enqueue(new GeneratedStory(
             "En dag",
@@ -823,7 +875,9 @@ public sealed class StoryGeneratorTests
             [],
             "Katten säger hej.",
             [
+                new NewWordDefinition("katten", "the cat"),
                 new NewWordDefinition("bananer", "bananas"),
+                new NewWordDefinition("solen", "the sun"),
                 new NewWordDefinition("fiende", "enemy") // fantasy claim: not in the story
             ],
             [new WordGloss("katten", "the cat")],
@@ -834,9 +888,10 @@ public sealed class StoryGeneratorTests
 
         // Computed new words (used for the cap): all words outside "hej".
         Assert.Equal(["katten", "bananer", "solen"], story.PotentiallyNewLanguage);
-        // Displayed words: only the claim that appears in the text.
-        var bananer = Assert.Single(story.NewWords);
-        Assert.Equal("bananer", bananer.Word);
+        // Displayed words: the declared claims that appear in the text.
+        Assert.Equal(3, story.NewWords.Count);
+        Assert.DoesNotContain(story.NewWords, word => word.Word == "fiende");
+        var bananer = story.NewWords.Single(word => word.Word == "bananer");
         Assert.Equal("bananas", bananer.Definition);
         Assert.Equal(NewWordKinds.Ai, bananer.Kind); // story-introduced vocabulary
     }
@@ -911,7 +966,9 @@ public sealed class StoryGeneratorTests
     {
         // Knowing "Vad heter du?" means "heter" is known: the model may
         // still claim it, but the word checker whitelists it and the
-        // claim is dropped from the words shown to the learner.
+        // claim is dropped from the words shown to the learner. The one
+        // genuinely new word ("erik") is declared, as claim completeness
+        // requires.
         var client = new RecordingMistralClient();
         client.Enqueue(new GeneratedStory(
             "Vad heter du?",
@@ -920,7 +977,7 @@ public sealed class StoryGeneratorTests
             [],
             [],
             "Erik frågar.",
-            [new NewWordDefinition("heter", "is called")],
+            [new NewWordDefinition("heter", "is called"), new NewWordDefinition("erik", "Erik (name)")],
             [],
             SampleState));
         var generator = new StoryGenerator(client, "mistral-medium-latest");
@@ -933,7 +990,9 @@ public sealed class StoryGeneratorTests
             cancellationToken: default);
 
         Assert.Equal(["erik"], story.PotentiallyNewLanguage);
-        Assert.Empty(story.NewWords);
+        var erik = Assert.Single(story.NewWords);
+        Assert.Equal("erik", erik.Word);
+        Assert.DoesNotContain(story.NewWords, word => word.Word == "heter");
     }
 
     [Fact]
@@ -947,15 +1006,16 @@ public sealed class StoryGeneratorTests
             [],
             [],
             "Solen skiner.",
-            [new NewWordDefinition("Solen", "the sun")],
+            [new NewWordDefinition("Solen", "the sun"), new NewWordDefinition("skiner", "shines")],
             [new WordGloss("solen", "the sun")],
             SampleState));
         var generator = new StoryGenerator(client, "mistral-medium-latest");
 
         var story = await generator.GenerateAsync(Knowledge, "sv", cancellationToken: default);
 
-        var solen = Assert.Single(story.NewWords);
-        Assert.Equal("solen", solen.Word.ToLowerInvariant());
+        // The capitalized claim "Solen" matches the computed lowercase
+        // token and keeps its definition.
+        var solen = story.NewWords.Single(word => word.Word.ToLowerInvariant() == "solen");
         Assert.Equal("the sun", solen.Definition);
     }
 
