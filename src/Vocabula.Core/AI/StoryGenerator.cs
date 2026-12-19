@@ -158,11 +158,16 @@ public sealed class StoryGenerator : IStoryGenerator
             var loopDetected = StoryLoopDetector.IsLoop(previousChapterContent, story.Story);
             var usage = VocabUsage(story.Story, knowledge, acquiredVocabulary, targetLanguageCode);
             var usageOk = usage.Used >= usage.Required;
+            // A new word the model used but did not declare would reach the
+            // reader as a blue underline with the placeholder dash instead
+            // of a translation: every computed new word must be claimed.
+            var undeclared = UndeclaredNewWords(newWords, story.NewWords);
+            var claimsOk = undeclared.Count == 0;
 
             // Once the rewrite time budget is spent, accept the latest draft
             // instead of paying for another full pass.
             var outOfTime = rewrites > 0 && stopwatch.Elapsed.TotalSeconds >= _maxRewriteElapsedSeconds;
-            if (((newWords.Count <= StoryWordChecker.MaxNewWordsPerChapter && usageOk) || rewrites >= MaxRewrites || outOfTime)
+            if (((newWords.Count <= StoryWordChecker.MaxNewWordsPerChapter && usageOk && claimsOk) || rewrites >= MaxRewrites || outOfTime)
                 && (!loopDetected || rewrites >= MaxRewrites || outOfTime))
             {
                 // Optional small-model quality gate (contradictions, unnatural
@@ -201,7 +206,8 @@ public sealed class StoryGenerator : IStoryGenerator
 
             rewrites++;
             messages.Add(new { role = "assistant", content = JsonSerializer.Serialize(story, JsonOptions) });
-            messages.Add(new { role = "user", content = await BuildRewriteFeedbackAsync(newWords, null, cancellationToken, loopDetected, UsageFeedback(usage, usageOk)) });
+            messages.Add(new { role = "user", content = await BuildRewriteFeedbackAsync(newWords, null, cancellationToken, loopDetected, UsageFeedback(usage, usageOk))
+                + (UndeclaredFeedback(undeclared) ?? "") });
         }
     }
 
@@ -284,8 +290,13 @@ public sealed class StoryGenerator : IStoryGenerator
 
             var usage = VocabUsage(transcript, knowledge, acquiredVocabulary, targetLanguageCode);
             var usageOk = usage.Used >= usage.Required;
+            // Same claim-completeness rule as the story path: an undeclared
+            // new word would render as a blue underline with a placeholder
+            // dash instead of a translation.
+            var undeclared = UndeclaredNewWords(newWords, comic.NewWords);
+            var claimsOk = undeclared.Count == 0;
             var outOfTime = rewrites > 0 && stopwatch.Elapsed.TotalSeconds >= _maxRewriteElapsedSeconds;
-            if (((newWords.Count <= StoryWordChecker.MaxNewWordsPerChapter && speakerFeedback == null && usageOk) || rewrites >= MaxRewrites || outOfTime)
+            if (((newWords.Count <= StoryWordChecker.MaxNewWordsPerChapter && speakerFeedback == null && usageOk && claimsOk) || rewrites >= MaxRewrites || outOfTime)
                 && (!loopDetected || rewrites >= MaxRewrites || outOfTime))
             {
                 if (_consistencyModel != null && rewrites < MaxRewrites)
@@ -316,7 +327,8 @@ public sealed class StoryGenerator : IStoryGenerator
 
             rewrites++;
             messages.Add(new { role = "assistant", content = JsonSerializer.Serialize(comic, JsonOptions) });
-            messages.Add(new { role = "user", content = await BuildRewriteFeedbackAsync(newWords, speakerFeedback, cancellationToken, loopDetected, UsageFeedback(usage, usageOk)) });
+            messages.Add(new { role = "user", content = await BuildRewriteFeedbackAsync(newWords, speakerFeedback, cancellationToken, loopDetected, UsageFeedback(usage, usageOk))
+                + (UndeclaredFeedback(undeclared) ?? "") });
         }
     }
 
@@ -574,6 +586,30 @@ public sealed class StoryGenerator : IStoryGenerator
             : $" VOCABULARY USE: this chapter uses only {usage.Used} of the supplied vocabulary words (minimum {usage.Required}). "
               + "Weave more of these supplied words into the plot NATURALLY - coherence and natural speech come FIRST, "
               + "never force a word that breaks the story or sounds unnatural: " + string.Join(", ", usage.Missing) + ".";
+
+    /// <summary>Computed new words the model used in the text but did not
+    /// declare in newWords with a definition. Undeclared words would reach
+    /// the reader as a blue underline with the placeholder dash instead of
+    /// a translation, so the rewrite loop names them explicitly.</summary>
+    private static List<string> UndeclaredNewWords(
+        IReadOnlyList<string> computedNewWords,
+        IReadOnlyList<NewWordDefinition> claims)
+    {
+        var claimed = new HashSet<string>(
+            claims
+                .Where(c => !string.IsNullOrWhiteSpace(c.Definition))
+                .Select(c => c.Word.ToLowerInvariant()),
+            StringComparer.Ordinal);
+        return computedNewWords.Where(word => !claimed.Contains(word)).ToList();
+    }
+
+    /// <summary>Rewrite feedback naming the undeclared new words (appended
+    /// in code, same pattern as the vocabulary-usage feedback).</summary>
+    private static string? UndeclaredFeedback(IReadOnlyList<string> undeclared) =>
+        undeclared.Count == 0
+            ? null
+            : $" UNDECLARED WORDS: you used these new words but did not declare them in newWords with a definition: {string.Join(", ", undeclared)}."
+              + " Declare EVERY new word you use in newWords, each with its definition.";
 
     private async Task<string> BuildRewriteFeedbackAsync(
         IReadOnlyList<string> newWords, string? speakerFeedback, CancellationToken cancellationToken, bool loopDetected = false, string? usageFeedback = null)

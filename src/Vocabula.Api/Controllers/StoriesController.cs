@@ -414,7 +414,13 @@ public sealed class StoriesController : ControllerBase
             var definitionByWord = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             foreach (var claim in newWords)
             {
-                definitionByWord.TryAdd(claim.Word, claim.Definition);
+                // A null/whitespace definition counts as undeclared (the
+                // word keeps the placeholder dash); passing it to TryAdd
+                // would throw ArgumentNullException and 500 the request.
+                if (!string.IsNullOrWhiteSpace(claim.Definition))
+                {
+                    definitionByWord.TryAdd(claim.Word, claim.Definition);
+                }
             }
 
             var position = 0;
