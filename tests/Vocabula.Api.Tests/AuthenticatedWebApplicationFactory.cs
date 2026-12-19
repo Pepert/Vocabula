@@ -145,7 +145,7 @@ public sealed class AuthenticatedWebApplicationFactory : WebApplicationFactory<P
             // Fake AI services.
             services.Replace(ServiceDescriptor.Singleton<INotebookKnowledgeExtractor>(_extractor));
             services.Replace(ServiceDescriptor.Singleton<IStoryGenerator>(
-                new FakeStoryGenerator(() => StoryResult, state => ReceivedStoryStates.Add(state), genre => ReceivedGenres.Add(genre), () => ComicResult, StoryDelay)));
+                new FakeStoryGenerator(() => StoryResult, state => ReceivedStoryStates.Add(state), genre => ReceivedGenres.Add(genre), () => ComicResult, StoryDelay, knowledge => ReceivedKnowledges.Add(knowledge))));
             services.Replace(ServiceDescriptor.Singleton<IComicImageRenderer>(new FakeComicImageRenderer()));
 
             _cognitoDeleter.ThrowOnDelete = () => EnsureCognitoDeleterThrows;
@@ -229,6 +229,9 @@ public sealed class AuthenticatedWebApplicationFactory : WebApplicationFactory<P
     /// <summary>Every genre the fake generator was called with.</summary>
     public List<string?> ReceivedGenres { get; } = [];
 
+    /// <summary>Every NotebookKnowledge the fake generator was called with.</summary>
+    public List<NotebookKnowledge> ReceivedKnowledges { get; } = [];
+
     /// <summary>Comic returned by the fake generator when the format is comic.</summary>
     public ComicStrip ComicResult { get; set; } = new(
         "Hej",
@@ -247,7 +250,8 @@ public sealed class AuthenticatedWebApplicationFactory : WebApplicationFactory<P
         Action<string?> recordState,
         Action<string?> recordGenre,
         Func<ComicStrip> comic,
-        TimeSpan? delay = null) : IStoryGenerator
+        TimeSpan? delay = null,
+        Action<NotebookKnowledge>? recordKnowledge = null) : IStoryGenerator
     {
         public async Task<GeneratedStory> GenerateAsync(
             NotebookKnowledge knowledge,
@@ -264,6 +268,7 @@ public sealed class AuthenticatedWebApplicationFactory : WebApplicationFactory<P
         {
             recordState(previousStoryState);
             recordGenre(genre);
+            recordKnowledge?.Invoke(knowledge);
             if (delay is { } d)
             {
                 await Task.Delay(d, cancellationToken);
@@ -286,6 +291,7 @@ public sealed class AuthenticatedWebApplicationFactory : WebApplicationFactory<P
         {
             recordState(previousStoryState);
             recordGenre(genre);
+            recordKnowledge?.Invoke(knowledge);
             if (delay is { } d)
             {
                 await Task.Delay(d, cancellationToken);
