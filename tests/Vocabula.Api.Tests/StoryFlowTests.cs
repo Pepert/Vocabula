@@ -611,6 +611,48 @@ public sealed class StoryFlowTests
         Assert.Contains(words, w => w.Word == "hej" && w.Definition == "hello" && w.Kind == "extracted");
     }
 
+    [Fact]
+    public async Task Extract_ModelTextWithControlCharacters_IsSanitizedBeforeSave()
+    {
+        using var factory = new AuthenticatedWebApplicationFactory();
+        using var client = factory.CreateClient();
+        factory.SeedUser(learningLanguage: "sv");
+
+        // Same NUL-byte incident class as the generate path: extraction
+        // model text is persisted to vocabulary_items / grammar_points.
+        factory.ExtractorKnowledge = new NotebookKnowledge(
+            "Swedish",
+            "a notebook page",
+            [new VocabularyEntry("he\0j", "hej", "hel\0lo", "interjection", "seen")],
+            [new GrammarPoint("present\0 tense", "basic\0 present", [])],
+            []);
+
+        using var form = AuthenticatedWebApplicationFactory.NotebookForm(imageCount: 1);
+        using var response = await client.PostAsync("/api/knowledge/extract", form);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<VocabulaDbContext>();
+        var items = await db.VocabularyItems.ToListAsync();
+        var grammar = await db.GrammarPoints.ToListAsync();
+
+        Assert.All(items, i =>
+        {
+            Assert.False(i.Term.Contains('\0'));
+            Assert.False(i.NormalizedTerm.Contains('\0'));
+            Assert.False(i.Translation!.Contains('\0'));
+        });
+        Assert.All(grammar, g =>
+        {
+            Assert.False(g.Name.Contains('\0'));
+            Assert.False(g.Explanation.Contains('\0'));
+        });
+        // Cleaned, not dropped.
+        Assert.Contains(items, i => i.Term == "hej" && i.NormalizedTerm == "hej" && i.Translation == "hello");
+        Assert.Contains(grammar, g => g.Name == "present tense" && g.Explanation == "basic present");
+    }
+
     private sealed record ChaptersStub(ChapterStub[] Chapters);
 
     private sealed record ComicImageStub(List<string> Panels);

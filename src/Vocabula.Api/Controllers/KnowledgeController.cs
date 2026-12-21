@@ -285,16 +285,20 @@ public sealed class KnowledgeController : ControllerBase
             var knownTermSet = knownTerms.ToHashSet(StringComparer.Ordinal);
             foreach (var vocab in knowledge.Vocabulary)
             {
-                var normalized = vocab.BaseForm.ToLowerInvariant();
+                // Model text: sanitize before dedup and persistence (a control
+                // character such as 0x00 makes Postgres reject the save), so
+                // stored terms match what the word checker tokenizes.
+                var term = GeneratedTextSanitizer.Sanitize(vocab.Term);
+                var normalized = GeneratedTextSanitizer.Sanitize(vocab.BaseForm).ToLowerInvariant();
                 if (knownTermSet.Add(normalized))
                 {
                     _dbContext.VocabularyItems.Add(new Domain.VocabularyItem
                     {
                         Id = Guid.NewGuid(),
                         LearningProfileId = learningProfile.Id,
-                        Term = vocab.Term,
+                        Term = term,
                         NormalizedTerm = normalized,
-                        Translation = vocab.Meaning,
+                        Translation = GeneratedTextSanitizer.Sanitize(vocab.Meaning),
                         FirstSeenAt = now,
                         TimesUsed = 0
                     });
@@ -308,14 +312,16 @@ public sealed class KnowledgeController : ControllerBase
             var knownGrammarSet = knownGrammar.ToHashSet(StringComparer.Ordinal);
             foreach (var grammar in knowledge.GrammarPoints)
             {
-                if (knownGrammarSet.Add(grammar.Name))
+                // Sanitize before dedup and persistence, same reason as vocabulary.
+                var name = GeneratedTextSanitizer.Sanitize(grammar.Name);
+                if (knownGrammarSet.Add(name))
                 {
                     _dbContext.GrammarPoints.Add(new Domain.GrammarPoint
                     {
                         Id = Guid.NewGuid(),
                         LearningProfileId = learningProfile.Id,
-                        Name = grammar.Name,
-                        Explanation = grammar.Explanation,
+                        Name = name,
+                        Explanation = GeneratedTextSanitizer.Sanitize(grammar.Explanation),
                         FirstSeenAt = now,
                         TimesUsed = 0
                     });
