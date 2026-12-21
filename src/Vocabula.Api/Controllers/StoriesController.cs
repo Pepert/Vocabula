@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
+using Npgsql;
 using Vocabula.Api.Authorization;
 using Vocabula.Core.AI;
 using Vocabula.Core.Domain;
@@ -430,8 +431,13 @@ public sealed class StoriesController : ControllerBase
                 {
                     Id = Guid.NewGuid(),
                     ChapterId = chapter.Id,
-                    Word = word,
-                    Definition = definitionByWord.TryGetValue(word, out var definition) ? definition : "—",
+                    Word = GeneratedTextSanitizer.Sanitize(word),
+                    // The definition comes from the model's claims: sanitize
+                    // before persistence (a control character such as 0x00
+                    // makes Postgres reject the whole save).
+                    Definition = definitionByWord.TryGetValue(word, out var definition)
+                        ? GeneratedTextSanitizer.Sanitize(definition)
+                        : "—",
                     Kind = NewWordKinds.Ai,
                     Position = position++
                 });
@@ -509,8 +515,10 @@ public sealed class StoriesController : ControllerBase
                 {
                     Id = Guid.NewGuid(),
                     ChapterId = chapter.Id,
-                    Word = word,
-                    Definition = definition,
+                    Word = GeneratedTextSanitizer.Sanitize(word),
+                    // The definition may come from the model's word glosses:
+                    // sanitize before persistence (see the ai loop above).
+                    Definition = GeneratedTextSanitizer.Sanitize(definition),
                     Kind = NewWordKinds.Extracted,
                     Position = position++
                 });
@@ -548,8 +556,10 @@ public sealed class StoriesController : ControllerBase
 
             // Update story current summary and continuity state: the next
             // chapter is generated from both, keeping characters, setting
-            // and plot consistent across chapters.
-            storyEntity.CurrentSummary = summary;
+            // and plot consistent across chapters. The summary is model
+            // text: sanitize it like the chapter fields (the serialized
+            // story state is JSON-escaped and safe).
+            storyEntity.CurrentSummary = GeneratedTextSanitizer.Sanitize(summary);
             storyEntity.StoryState = JsonSerializer.Serialize(
                 storyState,
                 new JsonSerializerOptions(JsonSerializerDefaults.Web));
@@ -558,17 +568,29 @@ public sealed class StoriesController : ControllerBase
             {
                 await _dbContext.SaveChangesAsync(cancellationToken);
             }
-            catch (DbUpdateException)
+            catch (DbUpdateException ex)
             {
-                // Two concurrent generations can both pass the quota check;
-                // the unique (story_id, chapter_number) index makes the loser
-                // fail here - report it as the quota it really is, and do not
-                // bill another chapter for it.
-                return StatusCode(429, new ProblemDetails
+                // Only the concurrent-generation race is a quota matter: two
+                // generations can both pass the quota check, and the unique
+                // (story_id, chapter_number) index makes the loser fail here.
+                // Any other save error (encoding, connection, ...) is a real
+                // failure and must not masquerade as a quota error.
+                if (ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
                 {
-                    Title = "Daily story limit reached",
-                    Detail = $"You can write up to {StoryQuota.MaxChaptersPerDay} chapters per day.",
-                    Status = 429
+                    return StatusCode(429, new ProblemDetails
+                    {
+                        Title = "Daily story limit reached",
+                        Detail = $"You can write up to {StoryQuota.MaxChaptersPerDay} chapters per day.",
+                        Status = 429
+                    });
+                }
+
+                _logger.LogError(ex, "Failed to save generated chapter {ChapterNumber} for user {UserId}", nextChapterNumber, userId);
+                return StatusCode(500, new ProblemDetails
+                {
+                    Title = "Could not save the chapter",
+                    Detail = "The chapter was generated but could not be saved. Please try again.",
+                    Status = 500
                 });
             }
 

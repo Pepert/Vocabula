@@ -561,6 +561,98 @@ public sealed class StoryFlowTests
         Assert.Contains(words, w => w.Word == "sade" && w.Definition == "said" && w.Kind == "ai");
     }
 
+    [Fact]
+    public async Task Generate_ModelTextWithControlCharacters_IsSanitizedBeforeSave()
+    {
+        using var factory = new AuthenticatedWebApplicationFactory();
+        using var client = factory.CreateClient();
+        factory.SeedUser(learningLanguage: "sv");
+
+        // Prod incident 2026-12-21: the model emitted a NUL byte (0x00) in
+        // generated text; Postgres rejected the save (22021 invalid byte
+        // sequence) and the catch-all mapped it to a misleading 429. Every
+        // model-derived string must be sanitized before persistence.
+        factory.StoryResult = factory.StoryResult with
+        {
+            Title = "Hej\0",
+            Story = "Hej! sade hon\0 och log.",
+            PotentiallyNewLanguage = ["sade"],
+            Summary = "Hon säger he\0j.",
+            NewWords = [new NewWordDefinition("sade", "sa\0id")],
+            WordGlosses = [new WordGloss("hej", "hel\0lo")],
+            StoryState = new StoryState("An\0na", "Stockholm", "Chapter 1.")
+        };
+
+        using var form = AuthenticatedWebApplicationFactory.NotebookForm(imageCount: 1);
+        var knowledge = await (await client.PostAsync("/api/knowledge/extract", form))
+            .Content.ReadFromJsonAsync<NotebookKnowledge>(JsonOptions);
+        using var generate = await client.PostAsync(
+            "/api/stories/generate",
+            AuthenticatedWebApplicationFactory.KnowledgeJson(knowledge!));
+
+        Assert.Equal(HttpStatusCode.OK, generate.StatusCode);
+
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<VocabulaDbContext>();
+        var story = await db.Stories.SingleAsync();
+        var chapter = await db.StoryChapters.SingleAsync();
+        var words = await db.ChapterNewWords.ToListAsync();
+
+        Assert.False(story.CurrentSummary!.Contains('\0'));
+        Assert.False(chapter.Title!.Contains('\0'));
+        Assert.False(chapter.Content.Contains('\0'));
+        Assert.False(chapter.ResultingSummary!.Contains('\0'));
+        // The serialized story state JSON-escapes control characters.
+        Assert.False(story.StoryState!.Contains('\0'));
+        Assert.All(words, w => Assert.False(w.Word.Contains('\0')));
+        Assert.All(words, w => Assert.False(w.Definition!.Contains('\0')));
+        // The claim definition and the model gloss are cleaned, not dropped.
+        Assert.Contains(words, w => w.Word == "sade" && w.Definition == "said" && w.Kind == "ai");
+        Assert.Contains(words, w => w.Word == "hej" && w.Definition == "hello" && w.Kind == "extracted");
+    }
+
+    [Fact]
+    public async Task Extract_ModelTextWithControlCharacters_IsSanitizedBeforeSave()
+    {
+        using var factory = new AuthenticatedWebApplicationFactory();
+        using var client = factory.CreateClient();
+        factory.SeedUser(learningLanguage: "sv");
+
+        // Same NUL-byte incident class as the generate path: extraction
+        // model text is persisted to vocabulary_items / grammar_points.
+        factory.ExtractorKnowledge = new NotebookKnowledge(
+            "Swedish",
+            "a notebook page",
+            [new VocabularyEntry("he\0j", "hej", "hel\0lo", "interjection", "seen")],
+            [new GrammarPoint("present\0 tense", "basic\0 present", [])],
+            []);
+
+        using var form = AuthenticatedWebApplicationFactory.NotebookForm(imageCount: 1);
+        using var response = await client.PostAsync("/api/knowledge/extract", form);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<VocabulaDbContext>();
+        var items = await db.VocabularyItems.ToListAsync();
+        var grammar = await db.GrammarPoints.ToListAsync();
+
+        Assert.All(items, i =>
+        {
+            Assert.False(i.Term.Contains('\0'));
+            Assert.False(i.NormalizedTerm.Contains('\0'));
+            Assert.False(i.Translation!.Contains('\0'));
+        });
+        Assert.All(grammar, g =>
+        {
+            Assert.False(g.Name.Contains('\0'));
+            Assert.False(g.Explanation.Contains('\0'));
+        });
+        // Cleaned, not dropped.
+        Assert.Contains(items, i => i.Term == "hej" && i.NormalizedTerm == "hej" && i.Translation == "hello");
+        Assert.Contains(grammar, g => g.Name == "present tense" && g.Explanation == "basic present");
+    }
+
     private sealed record ChaptersStub(ChapterStub[] Chapters);
 
     private sealed record ComicImageStub(List<string> Panels);
