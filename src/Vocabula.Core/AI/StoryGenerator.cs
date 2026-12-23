@@ -1,5 +1,7 @@
 using System.Diagnostics;
 using System.Text.Json;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Vocabula.Core.Domain;
 using Vocabula.Core.Models;
 
@@ -51,6 +53,7 @@ public sealed class StoryGenerator : IStoryGenerator
     private readonly string? _consistencyModel;
     private readonly IPromptStore _prompts;
     private readonly double _maxRewriteElapsedSeconds;
+    private readonly ILogger<StoryGenerator> _logger;
 
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
     {
@@ -58,7 +61,7 @@ public sealed class StoryGenerator : IStoryGenerator
         WriteIndented = true
     };
 
-    public StoryGenerator(IMistralClient mistralClient, string storyModel, IPromptStore? prompts = null, string? consistencyModel = null, double maxRewriteElapsedSeconds = DefaultMaxRewriteElapsedSeconds)
+    public StoryGenerator(IMistralClient mistralClient, string storyModel, IPromptStore? prompts = null, string? consistencyModel = null, double maxRewriteElapsedSeconds = DefaultMaxRewriteElapsedSeconds, ILogger<StoryGenerator>? logger = null)
     {
         ArgumentNullException.ThrowIfNull(mistralClient);
         ArgumentException.ThrowIfNullOrWhiteSpace(storyModel);
@@ -68,7 +71,18 @@ public sealed class StoryGenerator : IStoryGenerator
         _storyModel = storyModel;
         _prompts = prompts ?? DefaultPromptStore.Instance;
         _maxRewriteElapsedSeconds = maxRewriteElapsedSeconds;
+        _logger = logger ?? NullLogger<StoryGenerator>.Instance;
     }
+
+    // Observability: one line per generation attempt, so rewrite pressure is
+    // measurable in prod logs - which check fired, how often, how long each
+    // attempt took, and whether a chapter was accepted via the fallback
+    // (rewrites exhausted / time budget spent) while checks were still failing.
+    private void LogAttempt(int? chapterNumber, int attempt, string outcome, IReadOnlyList<string> reasons, Stopwatch stopwatch)
+        => _logger.LogInformation(
+            "Chapter {ChapterNumber} attempt {Attempt}: {Outcome} after {ElapsedMs} ms (reasons: {Reasons})",
+            chapterNumber?.ToString() ?? "?", attempt, outcome, (int)stopwatch.Elapsed.TotalMilliseconds,
+            reasons.Count == 0 ? "none" : string.Join(",", reasons));
 
     public async Task<GeneratedStory> GenerateAsync(
         NotebookKnowledge knowledge,
@@ -131,6 +145,7 @@ public sealed class StoryGenerator : IStoryGenerator
             {
                 // Malformed/truncated answer (e.g. cut by the output cap):
                 // ask once more for the complete JSON instead of failing.
+                LogAttempt(chapterNumber, rewrites + 1, "rewrite", ["malformed-json"], stopwatch);
                 rewrites++;
                 messages.Add(new { role = "user", content = malformedFeedback });
                 continue;
@@ -143,6 +158,7 @@ public sealed class StoryGenerator : IStoryGenerator
             {
                 if (rewrites < MaxRewrites)
                 {
+                    LogAttempt(chapterNumber, rewrites + 1, "rewrite", ["empty-story"], stopwatch);
                     rewrites++;
                     messages.Add(new { role = "assistant", content = JsonSerializer.Serialize(story, JsonOptions) });
                     messages.Add(new { role = "user", content = malformedFeedback });
@@ -167,8 +183,14 @@ public sealed class StoryGenerator : IStoryGenerator
             // Once the rewrite time budget is spent, accept the latest draft
             // instead of paying for another full pass.
             var outOfTime = rewrites > 0 && stopwatch.Elapsed.TotalSeconds >= _maxRewriteElapsedSeconds;
-            if (((newWords.Count <= StoryWordChecker.MaxNewWordsPerChapter && usageOk && claimsOk) || rewrites >= MaxRewrites || outOfTime)
-                && (!loopDetected || rewrites >= MaxRewrites || outOfTime))
+            var forcedAccept = rewrites >= MaxRewrites || outOfTime;
+            var reasons = new List<string>();
+            if (newWords.Count > StoryWordChecker.MaxNewWordsPerChapter) reasons.Add($"over-cap({newWords.Count}>{StoryWordChecker.MaxNewWordsPerChapter})");
+            if (!usageOk) reasons.Add($"vocab-usage({usage.Used}/{usage.Required})");
+            if (!claimsOk) reasons.Add($"undeclared({undeclared.Count})");
+            if (loopDetected) reasons.Add("loop");
+            if (((newWords.Count <= StoryWordChecker.MaxNewWordsPerChapter && usageOk && claimsOk) || forcedAccept)
+                && (!loopDetected || forcedAccept))
             {
                 // Optional small-model quality gate (contradictions, unnatural
                 // grammar): only while rewrites remain, so the flow stays bounded.
@@ -177,6 +199,7 @@ public sealed class StoryGenerator : IStoryGenerator
                     var report = await CheckConsistencyAsync(story, knowledge.TargetLanguage, previousStoryState, cancellationToken);
                     if (!report.Ok)
                     {
+                        LogAttempt(chapterNumber, rewrites + 1, "rewrite", [$"consistency({report.Issues.Count} issues)"], stopwatch);
                         rewrites++;
                         messages.Add(new { role = "assistant", content = JsonSerializer.Serialize(story, JsonOptions) });
                         messages.Add(new { role = "user", content = await BuildRewriteFeedbackAsync(newWords, null, cancellationToken)
@@ -197,6 +220,8 @@ public sealed class StoryGenerator : IStoryGenerator
                     .Select(entry => entry with { Kind = NewWordKinds.Ai })
                     .ToList();
 
+                LogAttempt(chapterNumber, rewrites + 1,
+                    forcedAccept && reasons.Count > 0 ? "accepted-fallback" : "accepted", reasons, stopwatch);
                 return story with
                 {
                     PotentiallyNewLanguage = newWords,
@@ -204,6 +229,7 @@ public sealed class StoryGenerator : IStoryGenerator
                 };
             }
 
+            LogAttempt(chapterNumber, rewrites + 1, "rewrite", reasons, stopwatch);
             rewrites++;
             messages.Add(new { role = "assistant", content = JsonSerializer.Serialize(story, JsonOptions) });
             messages.Add(new { role = "user", content = await BuildRewriteFeedbackAsync(newWords, null, cancellationToken, loopDetected, UsageFeedback(usage, usageOk))
@@ -263,6 +289,7 @@ public sealed class StoryGenerator : IStoryGenerator
             }
             catch (JsonException) when (rewrites < MaxRewrites)
             {
+                LogAttempt(chapterNumber, rewrites + 1, "rewrite", ["malformed-json"], stopwatch);
                 rewrites++;
                 messages.Add(new { role = "user", content = malformedFeedback });
                 continue;
@@ -275,6 +302,7 @@ public sealed class StoryGenerator : IStoryGenerator
             {
                 if (rewrites < MaxRewrites)
                 {
+                    LogAttempt(chapterNumber, rewrites + 1, "rewrite", ["empty-transcript"], stopwatch);
                     rewrites++;
                     messages.Add(new { role = "assistant", content = JsonSerializer.Serialize(comic, JsonOptions) });
                     messages.Add(new { role = "user", content = malformedFeedback });
@@ -296,14 +324,22 @@ public sealed class StoryGenerator : IStoryGenerator
             var undeclared = UndeclaredNewWords(newWords, comic.NewWords);
             var claimsOk = undeclared.Count == 0;
             var outOfTime = rewrites > 0 && stopwatch.Elapsed.TotalSeconds >= _maxRewriteElapsedSeconds;
-            if (((newWords.Count <= StoryWordChecker.MaxNewWordsPerChapter && speakerFeedback == null && usageOk && claimsOk) || rewrites >= MaxRewrites || outOfTime)
-                && (!loopDetected || rewrites >= MaxRewrites || outOfTime))
+            var forcedAccept = rewrites >= MaxRewrites || outOfTime;
+            var reasons = new List<string>();
+            if (newWords.Count > StoryWordChecker.MaxNewWordsPerChapter) reasons.Add($"over-cap({newWords.Count}>{StoryWordChecker.MaxNewWordsPerChapter})");
+            if (speakerFeedback != null) reasons.Add("speaker-balance");
+            if (!usageOk) reasons.Add($"vocab-usage({usage.Used}/{usage.Required})");
+            if (!claimsOk) reasons.Add($"undeclared({undeclared.Count})");
+            if (loopDetected) reasons.Add("loop");
+            if (((newWords.Count <= StoryWordChecker.MaxNewWordsPerChapter && speakerFeedback == null && usageOk && claimsOk) || forcedAccept)
+                && (!loopDetected || forcedAccept))
             {
                 if (_consistencyModel != null && rewrites < MaxRewrites)
                 {
                     var report = await CheckConsistencyAsync(comic, knowledge.TargetLanguage, previousStoryState, cancellationToken);
                     if (!report.Ok)
                     {
+                        LogAttempt(chapterNumber, rewrites + 1, "rewrite", [$"consistency({report.Issues.Count} issues)"], stopwatch);
                         rewrites++;
                         messages.Add(new { role = "assistant", content = JsonSerializer.Serialize(comic, JsonOptions) });
                         messages.Add(new { role = "user", content = await BuildRewriteFeedbackAsync(newWords, speakerFeedback, cancellationToken)
@@ -318,6 +354,8 @@ public sealed class StoryGenerator : IStoryGenerator
                     .Select(entry => entry with { Kind = NewWordKinds.Ai })
                     .ToList();
 
+                LogAttempt(chapterNumber, rewrites + 1,
+                    forcedAccept && reasons.Count > 0 ? "accepted-fallback" : "accepted", reasons, stopwatch);
                 return comic with
                 {
                     PotentiallyNewLanguage = newWords,
@@ -325,6 +363,7 @@ public sealed class StoryGenerator : IStoryGenerator
                 };
             }
 
+            LogAttempt(chapterNumber, rewrites + 1, "rewrite", reasons, stopwatch);
             rewrites++;
             messages.Add(new { role = "assistant", content = JsonSerializer.Serialize(comic, JsonOptions) });
             messages.Add(new { role = "user", content = await BuildRewriteFeedbackAsync(newWords, speakerFeedback, cancellationToken, loopDetected, UsageFeedback(usage, usageOk))

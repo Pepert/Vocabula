@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Microsoft.Extensions.Logging;
 using Vocabula.Core.AI;
 using Vocabula.Core.Models;
 
@@ -1210,6 +1211,47 @@ public sealed class StoryGeneratorTests
             .Last(m => m.GetProperty("role").GetString() == "user")
             .GetProperty("content").GetString()!;
         Assert.Contains("age conflict: 13 then 14 years old", rewrite);
+    }
+
+    private sealed class CaptureLogger : ILogger<StoryGenerator>
+    {
+        public List<string> Messages { get; } = [];
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+            => Messages.Add(formatter(state, exception));
+    }
+
+    [Fact]
+    public async Task GenerateAsync_LogsRewriteReasonsPerAttempt()
+    {
+        var client = new RecordingMistralClient();
+        var logger = new CaptureLogger();
+        client.Enqueue(OverCapStory("Kapitel ett"));
+        client.Enqueue(ValidStory("Kapitel zwei"));
+        var generator = new StoryGenerator(client, "mistral-medium-latest", logger: logger);
+
+        await generator.GenerateAsync(Knowledge, "sv", chapterNumber: 7, cancellationToken: default);
+
+        Assert.Equal(2, client.Requests.Count);
+        Assert.Contains(logger.Messages, m => m.Contains("Chapter 7") && m.Contains("attempt 1") && m.Contains("rewrite") && m.Contains("over-cap"));
+        Assert.Contains(logger.Messages, m => m.Contains("attempt 2") && m.Contains("accepted"));
+    }
+
+    [Fact]
+    public async Task GenerateAsync_LogsFallbackAcceptWhenRewritesExhausted()
+    {
+        var client = new RecordingMistralClient();
+        var logger = new CaptureLogger();
+        client.Enqueue(OverCapStory("one"));
+        client.Enqueue(OverCapStory("two"));
+        client.Enqueue(OverCapStory("three"));
+        var generator = new StoryGenerator(client, "mistral-medium-latest", logger: logger);
+
+        await generator.GenerateAsync(Knowledge, "sv", chapterNumber: 3, cancellationToken: default);
+
+        Assert.Equal(3, client.Requests.Count);
+        Assert.Contains(logger.Messages, m => m.Contains("accepted-fallback") && m.Contains("over-cap"));
     }
 
     private static void ConfirmThenRewrite(object request, string firstOffending)
